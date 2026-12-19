@@ -219,6 +219,26 @@ pub fn speak_selection(app: &AppHandle) {
     });
 }
 
+/// Reads `text` taken from `source` without the clipboard (the tray's
+/// selection snapshot), replacing any speech in progress. Shows the same
+/// overlay as the speak shortcut.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn speak_text(app: &AppHandle, text: &str, source: Option<String>) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    let speech = Arc::clone(&app.state::<Arc<TTSManager>>());
+    speech.stop();
+    let Some(request_id) = speech.begin_request_or_toggle_stop() else {
+        return;
+    };
+    speech.initiate_model_load();
+    show_processing_overlay(app, source);
+    debug!("Speaking {} chars from the tray", text.len());
+    speech.speak(text.to_string(), request_id);
+}
+
 #[cfg(test)]
 mod tests {
     use super::prefer_copied_then_primary;

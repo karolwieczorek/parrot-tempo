@@ -1,5 +1,5 @@
 use crate::managers::history::HistoryManager;
-use crate::managers::tts::TTSManager;
+use crate::managers::tts::{ReadingPhase, TTSManager};
 use crate::settings;
 use log::{error, info, warn};
 use std::sync::Arc;
@@ -44,7 +44,137 @@ pub fn get_icon_path(theme: AppTheme) -> &'static str {
     }
 }
 
+/// What the tray icon shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayIconKind {
+    /// The parrot: nothing to read, a click opens the menu.
+    Parrot,
+    /// A play button: another app has a selection, a click reads it.
+    Play,
+    /// A pause button: Parrot is reading.
+    Pause,
+}
+
+/// What a left click on the tray icon does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftClick {
+    Menu,
+    Read,
+    TogglePause,
+    Stop,
+}
+
+/// The tray icon's look and left-click behavior for one moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayView {
+    pub icon: TrayIconKind,
+    pub tooltip: String,
+    pub left_click: LeftClick,
+}
+
+/// What the tray knows about another app's selection. The text itself is
+/// never part of it.
+#[derive(Clone, Copy, Debug)]
+pub struct SelectionSummary<'a> {
+    pub words: usize,
+    pub app: Option<&'a str>,
+    pub fingerprint: u64,
+}
+
+pub const IDLE_TOOLTIP: &str = "Parrot Tempo";
+/// Windows cuts tray tooltips at 127 characters.
+const MAX_APP_NAME_CHARS: usize = 48;
+
+/// Decides the tray icon from what speech is doing and the selection.
+/// `reading_fingerprint` is the selection that was current when the reading
+/// started: while reading, only a different selection offers to read again.
+pub fn tray_view(
+    phase: ReadingPhase,
+    selection: Option<SelectionSummary>,
+    reading_fingerprint: Option<u64>,
+) -> TrayView {
+    let new_selection = selection
+        .filter(|s| phase == ReadingPhase::Idle || reading_fingerprint != Some(s.fingerprint));
+    if let Some(selection) = new_selection {
+        return TrayView {
+            icon: TrayIconKind::Play,
+            tooltip: format!("Read selection\n{}", selection_line(&selection)),
+            left_click: LeftClick::Read,
+        };
+    }
+    let (tooltip, left_click) = match phase {
+        ReadingPhase::Idle => {
+            return TrayView {
+                icon: TrayIconKind::Parrot,
+                tooltip: IDLE_TOOLTIP.to_string(),
+                left_click: LeftClick::Menu,
+            }
+        }
+        // Nothing plays yet, so there's nothing to pause: a click cancels.
+        ReadingPhase::Preparing => ("Stop reading", LeftClick::Stop),
+        ReadingPhase::Speaking => ("Pause reading", LeftClick::TogglePause),
+        ReadingPhase::Paused => ("Resume reading", LeftClick::TogglePause),
+    };
+    TrayView {
+        icon: TrayIconKind::Pause,
+        tooltip: tooltip.to_string(),
+        left_click,
+    }
+}
+
+/// "38 words from Microsoft Edge".
+fn selection_line(selection: &SelectionSummary) -> String {
+    let words = if selection.words == 1 {
+        "1 word".to_string()
+    } else {
+        format!("{} words", selection.words)
+    };
+    match selection.app.map(str::trim).filter(|app| !app.is_empty()) {
+        Some(app) => {
+            let mut name: String = app.chars().take(MAX_APP_NAME_CHARS).collect();
+            if app.chars().count() > MAX_APP_NAME_CHARS {
+                name.push_str("...");
+            }
+            format!("{words} from {name}")
+        }
+        None => format!("{words} selected"),
+    }
+}
+
+/// The icon file for `kind`. The parrot follows the theme; the play and
+/// pause buttons come in 16 and 32 px, `large` picks 32.
+pub fn icon_path_for(kind: TrayIconKind, theme: AppTheme, large: bool) -> &'static str {
+    match (kind, large) {
+        (TrayIconKind::Parrot, _) => get_icon_path(theme),
+        (TrayIconKind::Play, false) => "resources/tray_play_16.png",
+        (TrayIconKind::Play, true) => "resources/tray_play_32.png",
+        (TrayIconKind::Pause, false) => "resources/tray_pause_16.png",
+        (TrayIconKind::Pause, true) => "resources/tray_pause_32.png",
+    }
+}
+
+/// Turns selection watching on or off from the settings: it runs only while
+/// both the setting and the tray icon are on.
+pub fn sync_selection_watching(app: &AppHandle) {
+    #[cfg(windows)]
+    if let Some(watcher) = app.try_state::<crate::selection_watcher::SelectionWatcher>() {
+        let settings = settings::get_settings(app);
+        watcher.set_enabled(settings.watch_selection && settings.show_tray_icon);
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
 pub fn change_tray_icon(app: &AppHandle) {
+    // On Windows the selection watcher owns the icon and redraws it for the
+    // new theme.
+    #[cfg(windows)]
+    if let Some(watcher) = app.try_state::<crate::selection_watcher::SelectionWatcher>() {
+        watcher.redraw();
+        update_tray_menu(app);
+        return;
+    }
+
     let tray = app.state::<TrayIcon>();
     let theme = get_current_theme(app);
 
@@ -134,6 +264,7 @@ pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
     } else {
         info!("Tray visibility set to: {}", visible);
     }
+    sync_selection_watching(app);
 }
 
 pub fn copy_last_text(app: &AppHandle) {
@@ -159,4 +290,109 @@ pub fn copy_last_text(app: &AppHandle) {
     }
 
     info!("Copied last text to clipboard via tray.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edge(fingerprint: u64) -> SelectionSummary<'static> {
+        SelectionSummary {
+            words: 38,
+            app: Some("Microsoft Edge"),
+            fingerprint,
+        }
+    }
+
+    #[test]
+    fn idle_without_selection_is_the_parrot_and_opens_the_menu() {
+        let view = tray_view(ReadingPhase::Idle, None, None);
+        assert_eq!(view.icon, TrayIconKind::Parrot);
+        assert_eq!(view.tooltip, "Parrot Tempo");
+        assert_eq!(view.left_click, LeftClick::Menu);
+    }
+
+    #[test]
+    fn a_selection_offers_to_read_it() {
+        let view = tray_view(ReadingPhase::Idle, Some(edge(1)), None);
+        assert_eq!(view.icon, TrayIconKind::Play);
+        assert_eq!(view.tooltip, "Read selection\n38 words from Microsoft Edge");
+        assert_eq!(view.left_click, LeftClick::Read);
+    }
+
+    #[test]
+    fn reading_the_same_selection_shows_pause() {
+        let view = tray_view(ReadingPhase::Speaking, Some(edge(1)), Some(1));
+        assert_eq!(view.icon, TrayIconKind::Pause);
+        assert_eq!(view.tooltip, "Pause reading");
+        assert_eq!(view.left_click, LeftClick::TogglePause);
+
+        let paused = tray_view(ReadingPhase::Paused, None, Some(1));
+        assert_eq!(paused.icon, TrayIconKind::Pause);
+        assert_eq!(paused.tooltip, "Resume reading");
+        assert_eq!(paused.left_click, LeftClick::TogglePause);
+    }
+
+    #[test]
+    fn preparing_shows_pause_and_a_click_cancels() {
+        let view = tray_view(ReadingPhase::Preparing, Some(edge(1)), Some(1));
+        assert_eq!(view.icon, TrayIconKind::Pause);
+        assert_eq!(view.left_click, LeftClick::Stop);
+    }
+
+    #[test]
+    fn a_new_selection_while_reading_offers_to_read_it() {
+        for phase in [
+            ReadingPhase::Preparing,
+            ReadingPhase::Speaking,
+            ReadingPhase::Paused,
+        ] {
+            let view = tray_view(phase, Some(edge(2)), Some(1));
+            assert_eq!(view.icon, TrayIconKind::Play, "{phase:?}");
+            assert_eq!(view.left_click, LeftClick::Read, "{phase:?}");
+        }
+        // Reading started with nothing the watcher could see (Ctrl+Space in
+        // an app without UI Automation), then text was selected elsewhere.
+        let view = tray_view(ReadingPhase::Speaking, Some(edge(2)), None);
+        assert_eq!(view.left_click, LeftClick::Read);
+    }
+
+    #[test]
+    fn the_second_tooltip_line_handles_one_word_and_unknown_apps() {
+        let one = SelectionSummary {
+            words: 1,
+            app: None,
+            fingerprint: 1,
+        };
+        assert_eq!(
+            tray_view(ReadingPhase::Idle, Some(one), None).tooltip,
+            "Read selection\n1 word selected"
+        );
+        let long_name = "A".repeat(200);
+        let long = SelectionSummary {
+            words: 5,
+            app: Some(&long_name),
+            fingerprint: 1,
+        };
+        let tooltip = tray_view(ReadingPhase::Idle, Some(long), None).tooltip;
+        assert!(tooltip.chars().count() < 128, "{}", tooltip.len());
+        assert!(tooltip.ends_with("..."));
+    }
+
+    #[test]
+    fn icon_files_exist_for_every_state() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for kind in [
+            TrayIconKind::Parrot,
+            TrayIconKind::Play,
+            TrayIconKind::Pause,
+        ] {
+            for large in [false, true] {
+                for theme in [AppTheme::Dark, AppTheme::Light] {
+                    let path = root.join(icon_path_for(kind, theme, large));
+                    assert!(path.is_file(), "{}", path.display());
+                }
+            }
+        }
+    }
 }

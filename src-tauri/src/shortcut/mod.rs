@@ -355,6 +355,19 @@ pub fn change_show_tray_icon_setting(app: AppHandle, enabled: bool) -> Result<()
 
 #[tauri::command]
 #[specta::specta]
+pub fn change_watch_selection_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut settings = settings::get_settings(&app);
+    settings.watch_selection = enabled;
+    settings::write_settings(&app, settings);
+
+    // Apply change immediately
+    tray::sync_selection_watching(&app);
+
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn change_tts_speed_setting(app: AppHandle, speed: f32) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
     settings.tts_speed = speed.clamp(0.5, 2.0);

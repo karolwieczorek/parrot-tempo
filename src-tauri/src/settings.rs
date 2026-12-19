@@ -194,6 +194,10 @@ pub struct AppSettings {
     pub show_tray_icon: bool,
     #[serde(default = "default_tts_speed")]
     pub tts_speed: f32,
+    /// Watch other apps' text selection so the tray icon can read it in one
+    /// click (Windows only).
+    #[serde(default = "default_watch_selection")]
+    pub watch_selection: bool,
 }
 
 fn default_model() -> String {
@@ -241,6 +245,10 @@ fn default_show_tray_icon() -> bool {
 
 fn default_tts_speed() -> f32 {
     1.0
+}
+
+fn default_watch_selection() -> bool {
+    true
 }
 
 pub const SETTINGS_STORE_PATH: &str = "settings_store.json";
@@ -303,6 +311,7 @@ pub fn get_default_settings() -> AppSettings {
         history_retention_period: default_history_retention_period(),
         show_tray_icon: default_show_tray_icon(),
         tts_speed: default_tts_speed(),
+        watch_selection: default_watch_selection(),
     }
 }
 

@@ -6,6 +6,8 @@ mod input;
 mod managers;
 mod model_families;
 mod overlay;
+#[cfg(windows)]
+mod selection_watcher;
 mod settings;
 mod shortcut;
 #[cfg(unix)]
@@ -207,7 +209,33 @@ fn initialize_core_logic(
     // Choose the appropriate initial icon based on theme
     let initial_icon_path = tray::get_icon_path(initial_theme);
 
-    let tray = TrayIconBuilder::new()
+    let tray_builder = TrayIconBuilder::new();
+    // On Windows a left click reads the selection or pauses; the selection
+    // watcher switches the menu back on for left clicks when there's
+    // nothing to read. A right click always opens the menu.
+    #[cfg(windows)]
+    let tray_builder =
+        tray_builder
+            .tooltip(tray::IDLE_TOOLTIP)
+            .on_tray_icon_event(|tray, event| {
+                use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+                let Some(watcher) = tray
+                    .app_handle()
+                    .try_state::<selection_watcher::SelectionWatcher>()
+                else {
+                    return;
+                };
+                match event {
+                    TrayIconEvent::Enter { .. } => watcher.pointer_entered(),
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } => watcher.left_clicked(),
+                    _ => {}
+                }
+            });
+    let tray = tray_builder
         .icon(
             Image::from_path(
                 app_handle
@@ -252,6 +280,15 @@ fn initialize_core_logic(
 
     // Initialize tray menu with idle state
     tray::update_tray_menu(app_handle);
+
+    #[cfg(windows)]
+    {
+        let settings = settings::get_settings(app_handle);
+        app_handle.manage(selection_watcher::SelectionWatcher::start(
+            app_handle,
+            settings.watch_selection && settings.show_tray_icon,
+        ));
+    }
 
     // Refresh tray menu when model state changes (e.g., to update "Unload Model" enabled state)
     let app_handle_for_listener = app_handle.clone();
@@ -301,6 +338,7 @@ pub fn run() {
         shortcut::change_update_checks_setting,
         shortcut::change_show_tray_icon_setting,
         shortcut::change_tts_speed_setting,
+        shortcut::change_watch_selection_setting,
         commands::cancel_operation,
         commands::get_app_dir_path,
         commands::get_app_settings,

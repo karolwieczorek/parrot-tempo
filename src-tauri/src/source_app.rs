@@ -5,6 +5,28 @@
 /// executable's name. `None` where this isn't available.
 #[cfg(windows)]
 pub fn foreground_app_name() -> Option<String> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+    // SAFETY: plain Win32 calls that only read the foreground window.
+    let pid = unsafe {
+        let window = GetForegroundWindow();
+        if window.is_invalid() {
+            return None;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        pid
+    };
+    if pid == 0 || pid == std::process::id() {
+        return None;
+    }
+    app_name_for_pid(pid)
+}
+
+/// The display name of the app running as process `pid`: its executable's
+/// file description, else the executable's name.
+#[cfg(windows)]
+pub fn app_name_for_pid(pid: u32) -> Option<String> {
     use windows::core::{HSTRING, PCWSTR, PWSTR};
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Storage::FileSystem::{
@@ -14,20 +36,10 @@ pub fn foreground_app_name() -> Option<String> {
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
     // SAFETY: plain Win32 calls; every buffer outlives the call that fills it
     // and the process handle is closed before returning.
     unsafe {
-        let window = GetForegroundWindow();
-        if window.is_invalid() {
-            return None;
-        }
-        let mut pid = 0;
-        GetWindowThreadProcessId(window, Some(&mut pid));
-        if pid == 0 || pid == std::process::id() {
-            return None;
-        }
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut path = [0u16; 1024];
         let mut len = path.len() as u32;

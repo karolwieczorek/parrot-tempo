@@ -51,6 +51,15 @@ enum TtsLifecycleState {
     Paused = 3,
 }
 
+/// What speech is doing, as other modules see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadingPhase {
+    Idle,
+    Preparing,
+    Speaking,
+    Paused,
+}
+
 struct ActiveSink {
     request_id: u64,
     sink: Arc<Player>,
@@ -691,6 +700,18 @@ impl TTSManager {
                 t.set_speed(speed);
                 true
             });
+        }
+    }
+
+    /// Where speech is, for the tray icon: idle, preparing (a request is
+    /// active but nothing plays yet), speaking or paused.
+    pub fn reading_phase(&self) -> ReadingPhase {
+        let active = self.active_request.load(Ordering::SeqCst) != 0;
+        match self.current_lifecycle_state() {
+            TtsLifecycleState::Speaking => ReadingPhase::Speaking,
+            TtsLifecycleState::Paused => ReadingPhase::Paused,
+            _ if active => ReadingPhase::Preparing,
+            _ => ReadingPhase::Idle,
         }
     }
 
