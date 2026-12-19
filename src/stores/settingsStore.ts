@@ -72,10 +72,6 @@ const settingUpdaters: {
     ),
   history_retention_period: (value) =>
     commands.updateHistoryRetentionPeriod(value as string),
-  selected_language: (value) =>
-    commands.changeSelectedLanguageSetting(value as string),
-  selected_kokoro_voice: (value) =>
-    commands.changeKokoroVoiceSetting((value as string | null) ?? null),
   overlay_position: (value) =>
     commands.changeOverlayPositionSetting(value as string),
   model_unload_timeout: (value) =>

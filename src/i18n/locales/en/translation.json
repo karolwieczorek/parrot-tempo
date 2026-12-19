@@ -2,6 +2,7 @@
   "sidebar": {
     "general": "General",
     "shortcuts": "Shortcuts",
+    "languages": "Languages",
     "models": "Models",
     "history": "History",
     "about": "About"
@@ -66,14 +67,6 @@
     "howToUseStep1": "Select any text",
     "howToUseStep2": "Press <shortcut /> to read aloud",
     "howToUseStep2Tray": "Click the tray icon to read aloud",
-    "modelSettings": {
-      "title": "{{model}} Settings",
-      "kokoroVoice": {
-        "title": "Voice",
-        "description": "Select which Kokoro voice to use. Auto follows the language setting.",
-        "auto": "Auto (By Language)"
-      }
-    },
     "general": {
       "groups": {
         "speech": "Speech",
@@ -109,11 +102,50 @@
           "hour1": "After 1 hour",
           "sec5": "After 5 seconds (Debug)"
         }
+      }
+    },
+    "languages": {
+      "language": "Language",
+      "autoDetect": {
+        "label": "Auto-detect language",
+        "subtitle": "Reads each text in the matching saved language. If unsure, uses the first one.",
+        "description": "Looks at each text and reads it in the saved language it is written in. Off: every text is read in the first saved language, or in the one you pick in the tray menu."
       },
-      "language": {
-        "title": "Language",
-        "description": "Select the language for text-to-speech synthesis.",
-        "auto": "Use System Language"
+      "saved": {
+        "title": "Saved languages",
+        "hint": "in tray menu order, drag to reorder"
+      },
+      "default": "Default",
+      "defaultTitle": "Reads when the language of a text can't be told",
+      "inUse": "In use",
+      "inUseTitle": "Reads every text while auto-detect is off",
+      "voice": "Voice",
+      "voiceFor": "Voice for {{language}}",
+      "move": "Move {{language}}",
+      "moveTitle": "Drag to reorder, or press the up and down arrow keys",
+      "remove": "Remove {{language}}",
+      "removeLast": "At least one language has to stay",
+      "add": "Add language",
+      "addLabel": "Language to add",
+      "allAdded": "All languages added",
+      "systemFallback": "{{locale}} · {{language}} has no Kokoro voice yet, so this reads in {{fallback}}",
+      "systemUnknown": "Windows doesn't say its language, so this reads in {{fallback}}",
+      "note": "Use System Language follows Windows (here {{locale}}). Only languages with Kokoro voices can be added: English, Spanish, French, Hindi, Italian, Japanese, Portuguese (Brazil) and Mandarin.",
+      "noteUnknown": "Use System Language follows Windows. Only languages with Kokoro voices can be added: English, Spanish, French, Hindi, Italian, Japanese, Portuguese (Brazil) and Mandarin.",
+      "names": {
+        "system": "Use System Language",
+        "en-US": "English (US)",
+        "en-GB": "English (UK)",
+        "es": "Spanish",
+        "fr": "French",
+        "hi": "Hindi",
+        "it": "Italian",
+        "ja": "Japanese",
+        "pt-BR": "Portuguese (Brazil)",
+        "zh": "Mandarin"
+      },
+      "errors": {
+        "failed": "Couldn't change the languages. Please try again."
       }
     },
     "shortcuts": {

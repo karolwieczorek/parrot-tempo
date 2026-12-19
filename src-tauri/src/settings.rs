@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 
+use crate::languages::{self, SavedLanguage, SystemLanguage};
+
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum LogLevel {
@@ -196,10 +198,19 @@ pub struct AppSettings {
     pub selected_model: String,
     #[serde(default)]
     pub selected_output_device: Option<String>,
-    #[serde(default = "default_selected_language")]
-    pub selected_language: String,
+    /// On: each text is read in the saved language it is written in, or in
+    /// the first one when that can't be told. Off: one language reads
+    /// everything.
+    #[serde(default = "default_auto_detect_language")]
+    pub auto_detect_language: bool,
+    /// The saved languages, in the order the tray menu lists them. Never
+    /// empty once loaded.
     #[serde(default)]
-    pub selected_kokoro_voice: Option<String>,
+    pub languages: Vec<SavedLanguage>,
+    /// The saved language the tray menu chose to read everything while
+    /// auto-detect is off. `None`: the first one.
+    #[serde(default)]
+    pub chosen_language: Option<String>,
     #[serde(default = "default_overlay_position")]
     pub overlay_position: OverlayPosition,
     #[serde(default = "default_log_level")]
@@ -230,8 +241,8 @@ fn default_autostart_enabled() -> bool {
     false
 }
 
-fn default_selected_language() -> String {
-    "auto".to_string()
+fn default_auto_detect_language() -> bool {
+    true
 }
 
 fn default_overlay_position() -> OverlayPosition {
@@ -352,8 +363,9 @@ pub fn get_default_settings() -> AppSettings {
         autostart_enabled: default_autostart_enabled(),
         selected_model: "".to_string(),
         selected_output_device: None,
-        selected_language: "auto".to_string(),
-        selected_kokoro_voice: None,
+        auto_detect_language: default_auto_detect_language(),
+        languages: vec![SavedLanguage::system()],
+        chosen_language: None,
         overlay_position: default_overlay_position(),
         log_level: default_log_level(),
         model_unload_timeout: ModelUnloadTimeout::Never,
@@ -367,11 +379,43 @@ pub fn get_default_settings() -> AppSettings {
 /// Parses stored settings. If the whole object doesn't parse, keeps every
 /// field that does and uses the default for each field that doesn't.
 /// Returns the settings and whether they differ from what is stored: a field
-/// was reset, or a binding from an older version was brought up to date.
+/// was reset, or a binding or the languages from an older version were
+/// brought up to date.
 fn parse_settings(stored: &Value) -> (AppSettings, bool) {
     let (mut settings, repaired) = parse_stored_fields(stored);
-    let migrated = migrate_disabled_bindings(&mut settings.bindings);
-    (settings, repaired || migrated)
+    let bindings = migrate_disabled_bindings(&mut settings.bindings);
+    let languages = update_languages(&mut settings, stored, &SystemLanguage::current());
+    (settings, repaired || bindings || languages)
+}
+
+/// Gives settings from before the saved languages (Parrot Tempo 0.1.3 and
+/// earlier) their list, made from the language and the voice they chose,
+/// and tidies a list that is there. Returns whether anything changed.
+fn update_languages(settings: &mut AppSettings, stored: &Value, system: &SystemLanguage) -> bool {
+    let listed = stored
+        .get("languages")
+        .and_then(Value::as_array)
+        .is_some_and(|list| !list.is_empty());
+    if !listed {
+        let old = |key: &str| stored.get(key).and_then(Value::as_str);
+        settings.languages = languages::migrate(
+            old("selected_language"),
+            old("selected_kokoro_voice"),
+            system,
+        );
+        settings.chosen_language = None;
+        return true;
+    }
+    let tidied = languages::tidy(&mut settings.languages);
+    // A language the tray menu chose may have been removed since.
+    let chosen_is_gone = settings
+        .chosen_language
+        .as_ref()
+        .is_some_and(|code| !settings.languages.iter().any(|entry| entry.code == *code));
+    if chosen_is_gone {
+        settings.chosen_language = None;
+    }
+    tidied || chosen_is_gone
 }
 
 /// Gives a binding stored as "disabled" its default keys back, switched off.
@@ -534,7 +578,8 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
 
     let merged = merge_into_stored(store.get("settings"), &settings);
     store.set("settings", merged);
-    // The tray menu shows the speed, the voice and the shortcuts.
+    // The tray menu shows the speed, the languages, the voice and the
+    // shortcuts.
     crate::tray_menu::refresh(app);
 }
 
@@ -949,6 +994,130 @@ mod tests {
             loaded.bindings[SPEAK_BINDING],
             settings.bindings[SPEAK_BINDING]
         );
+    }
+
+    /// The settings file as Parrot Tempo 0.1.3 saved it: one language and
+    /// one voice, no list.
+    fn stored_of_0_1_3(language: &str, voice: Option<&str>) -> Value {
+        let mut stored = stored_defaults();
+        let fields = stored.as_object_mut().unwrap();
+        for added_since in ["languages", "auto_detect_language", "chosen_language"] {
+            fields.remove(added_since);
+        }
+        stored["selected_language"] = serde_json::json!(language);
+        stored["selected_kokoro_voice"] = serde_json::json!(voice);
+        stored
+    }
+
+    fn language_codes(settings: &AppSettings) -> Vec<&str> {
+        settings.languages.iter().map(|l| l.code.as_str()).collect()
+    }
+
+    fn system(locale: &str) -> SystemLanguage {
+        SystemLanguage::from_locale(Some(locale))
+    }
+
+    /// Reads `stored` on a computer set to `locale`.
+    fn read_on(stored: &Value, locale: &str) -> (AppSettings, bool) {
+        let (mut settings, _) = parse_stored_fields(stored);
+        let changed = update_languages(&mut settings, stored, &system(locale));
+        (settings, changed)
+    }
+
+    #[test]
+    fn a_new_install_has_use_system_language_and_auto_detect() {
+        let settings = get_default_settings();
+        assert!(settings.auto_detect_language);
+        assert_eq!(language_codes(&settings), [languages::SYSTEM]);
+        assert_eq!(settings.languages[0].voice, None);
+        assert_eq!(settings.chosen_language, None);
+        // Nothing to bring up to date in what it saves.
+        let saved = merge_into_stored(None, &settings);
+        assert!(!read_stored(&saved).1);
+    }
+
+    #[test]
+    fn settings_of_0_1_3_get_their_saved_languages() {
+        let stored = stored_of_0_1_3("auto", None);
+        let (settings, changed) = read_on(&stored, "en-US");
+        // The file is written again, so the list is saved.
+        assert!(changed);
+        assert!(settings.auto_detect_language);
+        assert_eq!(language_codes(&settings), [languages::SYSTEM]);
+        assert_eq!(settings.languages[0].voice, None);
+
+        // Once saved, the file needs no more changes, and an older version
+        // still finds the fields it knows.
+        let saved = merge_into_stored(Some(stored), &settings);
+        assert_eq!(saved["languages"][0]["code"], "system");
+        assert_eq!(saved["selected_language"], "auto");
+        let (again, changed) = read_on(&saved, "en-US");
+        assert!(!changed);
+        assert_eq!(again.languages, settings.languages);
+    }
+
+    #[test]
+    fn the_voice_of_0_1_3_becomes_the_voice_of_use_system_language() {
+        let stored = stored_of_0_1_3("auto", Some("af_bella"));
+        let (settings, changed) = read_on(&stored, "en-US");
+        assert!(changed);
+        assert_eq!(language_codes(&settings), [languages::SYSTEM]);
+        assert_eq!(settings.languages[0].voice.as_deref(), Some("af_bella"));
+    }
+
+    #[test]
+    fn a_language_chosen_in_0_1_3_becomes_its_own_entry() {
+        let stored = stored_of_0_1_3("es", Some("em_alex"));
+        let (settings, changed) = read_on(&stored, "en-US");
+        assert!(changed);
+        assert_eq!(language_codes(&settings), ["es", languages::SYSTEM]);
+        assert_eq!(settings.languages[0].voice.as_deref(), Some("em_alex"));
+        assert_eq!(settings.languages[1].voice, None);
+
+        // The list is made once: later changes to it are kept.
+        let mut settings = settings;
+        settings.languages.swap(0, 1);
+        settings.auto_detect_language = false;
+        settings.chosen_language = Some("es".to_string());
+        let saved = merge_into_stored(Some(stored), &settings);
+        let (again, changed) = read_on(&saved, "en-US");
+        assert!(!changed);
+        assert_eq!(language_codes(&again), [languages::SYSTEM, "es"]);
+        assert!(!again.auto_detect_language);
+        assert_eq!(again.chosen_language.as_deref(), Some("es"));
+    }
+
+    #[test]
+    fn old_settings_with_a_broken_field_still_get_their_languages() {
+        let mut stored = stored_of_0_1_3("ja", None);
+        stored["overlay_position"] = serde_json::json!("sideways");
+        let (settings, changed) = read_on(&stored, "en-US");
+        assert!(changed);
+        assert_eq!(language_codes(&settings), ["ja", languages::SYSTEM]);
+    }
+
+    #[test]
+    fn a_stored_list_is_kept_in_order() {
+        let mut stored = stored_defaults();
+        stored["languages"] = serde_json::json!([
+            { "code": "ja", "voice": "jf_nezumi" },
+            { "code": "klingon" },
+            { "code": "system", "voice": null },
+            { "code": "ja" },
+        ]);
+        stored["chosen_language"] = serde_json::json!("klingon");
+        let (settings, changed) = read_on(&stored, "en-US");
+        assert!(changed);
+        assert_eq!(language_codes(&settings), ["ja", languages::SYSTEM]);
+        assert_eq!(settings.languages[0].voice.as_deref(), Some("jf_nezumi"));
+        // The chosen language isn't saved, so the first one reads.
+        assert_eq!(settings.chosen_language, None);
+
+        // A list that isn't one is made again.
+        stored["languages"] = serde_json::json!("ja");
+        let (settings, changed) = read_on(&stored, "en-US");
+        assert!(changed);
+        assert_eq!(language_codes(&settings), [languages::SYSTEM]);
     }
 
     #[test]

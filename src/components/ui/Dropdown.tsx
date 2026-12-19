@@ -15,7 +15,16 @@ interface DropdownProps {
   placeholder?: string;
   disabled?: boolean;
   onRefresh?: () => void;
+  /** Sizes the button. The default is wide enough for a setting's value. */
+  buttonClassName?: string;
+  /** Names the dropdown when no visible label is tied to it. */
+  ariaLabel?: string;
 }
+
+/** The open list is at most this tall (max-h-60), plus its margin. */
+const MAX_LIST_SPACE = 248;
+/** About what one option adds to the list's height. */
+const OPTION_HEIGHT = 28;
 
 export const Dropdown: React.FC<DropdownProps> = ({
   options,
@@ -25,9 +34,13 @@ export const Dropdown: React.FC<DropdownProps> = ({
   placeholder,
   disabled = false,
   onRefresh,
+  buttonClassName = "min-w-[200px]",
+  ariaLabel,
 }) => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
+  // Whether the list opens above the button, for want of room below it.
+  const [opensUp, setOpensUp] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
@@ -69,8 +82,20 @@ export const Dropdown: React.FC<DropdownProps> = ({
   const handleToggle = () => {
     if (disabled) return;
     if (!isOpen && onRefresh) onRefresh();
+    if (!isOpen && buttonRef.current) {
+      const button = buttonRef.current.getBoundingClientRect();
+      const below = window.innerHeight - button.bottom;
+      const needed = Math.min(
+        MAX_LIST_SPACE,
+        Math.max(options.length, 1) * OPTION_HEIGHT + 12,
+      );
+      setOpensUp(below < needed && button.top > below);
+    }
     setIsOpen(!isOpen);
   };
+
+  const shownLabel =
+    selectedOption?.label || placeholder || t("common.selectOption");
 
   return (
     <div className={`relative ${className}`} ref={dropdownRef}>
@@ -79,7 +104,8 @@ export const Dropdown: React.FC<DropdownProps> = ({
         type="button"
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        className={`px-2 py-1 text-sm font-semibold bg-mid-gray/10 border border-mid-gray/80 rounded-md min-w-[200px] text-start flex items-center justify-between transition-all duration-150 ${
+        aria-label={ariaLabel ? `${ariaLabel}: ${shownLabel}` : undefined}
+        className={`px-2 py-1 text-sm font-semibold bg-mid-gray/10 border border-mid-gray/80 rounded-md ${buttonClassName} text-start flex items-center justify-between transition-all duration-150 ${
           disabled
             ? "opacity-50 cursor-not-allowed"
             : "hover:bg-logo-primary/10 cursor-pointer hover:border-logo-primary"
@@ -87,9 +113,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
         onClick={handleToggle}
         disabled={disabled}
       >
-        <span className="truncate">
-          {selectedOption?.label || placeholder || t("common.selectOption")}
-        </span>
+        <span className="truncate">{shownLabel}</span>
         <svg
           className={`w-4 h-4 ms-2 transition-transform duration-200 ${isOpen ? "transform rotate-180" : ""}`}
           fill="none"
@@ -107,7 +131,9 @@ export const Dropdown: React.FC<DropdownProps> = ({
       {isOpen && !disabled && (
         <div
           role="listbox"
-          className="absolute top-full left-0 right-0 mt-1 bg-background border border-mid-gray/80 rounded-md shadow-lg z-50 max-h-60 overflow-y-auto"
+          className={`absolute left-0 right-0 bg-background border border-mid-gray/80 rounded-md shadow-lg z-50 max-h-60 overflow-y-auto ${
+            opensUp ? "bottom-full mb-1" : "top-full mt-1"
+          }`}
         >
           {options.length === 0 ? (
             <div className="px-2 py-1 text-sm text-mid-gray">

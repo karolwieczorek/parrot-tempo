@@ -91,7 +91,7 @@ pkill -USR2 -n parrot
 
 ## Languages and voices
 
-Parrot Tempo currently supports English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, and Mandarin Chinese, with 54 voices. It picks a voice for your system language automatically. You can also choose a language or voice in **Settings → General**.
+Parrot Tempo currently supports English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, and Mandarin Chinese, with 54 voices. It starts out with your system language and that language's default voice. In **Settings → Languages** you can save more languages, choose a voice for each, and put them in order. With auto-detect on, each text is read in the saved language it is written in (the first one when that can't be told); the tray menu's **Language** submenu switches to one language for everything.
 
 <details>
 <summary>All voices</summary>

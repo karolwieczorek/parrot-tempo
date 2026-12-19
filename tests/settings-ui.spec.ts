@@ -1,7 +1,14 @@
 import { test, expect } from "@playwright/test";
 import { mockTauri, invokeCalls } from "./tauri-mock";
 
-const sections = ["General", "Shortcuts", "Models", "History", "About"];
+const sections = [
+  "General",
+  "Shortcuts",
+  "Languages",
+  "Models",
+  "History",
+  "About",
+];
 
 test.describe("Settings UI (mocked Tauri backend)", () => {
   test.beforeEach(async ({ page }) => {
@@ -62,6 +69,10 @@ test.describe("Settings UI (mocked Tauri backend)", () => {
     // No longer settings: the tray icon is always shown, update checks are off.
     await expect(page.getByText("Show Tray Icon")).toHaveCount(0);
     await expect(page.getByText(/check for updates/i)).toHaveCount(0);
+    // Language and voice are on the Languages page now.
+    await expect(page.getByText("Kokoro-82M Settings")).toHaveCount(0);
+    await expect(page.getByText("Voice", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Language", { exact: true })).toHaveCount(0);
   });
 
   test("Shortcuts holds the shortcut controls", async ({ page }) => {

@@ -14,16 +14,6 @@ pub async fn get_available_models(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_kokoro_voices(
-    tts_manager: State<'_, Arc<TTSManager>>,
-) -> Result<Vec<String>, String> {
-    tts_manager
-        .get_available_voices()
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn download_model(
     model_manager: State<'_, Arc<ModelManager>>,
     model_id: String,

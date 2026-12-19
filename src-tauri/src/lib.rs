@@ -3,6 +3,7 @@ mod actions;
 mod audio;
 mod commands;
 mod input;
+mod languages;
 mod managers;
 mod menu_icons;
 mod model_families;
@@ -35,7 +36,7 @@ use std::sync::Arc;
 use tauri::image::Image;
 
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Listener, Manager};
+use tauri::{AppHandle, Emitter, Listener, Manager};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_log::{Builder as LogBuilder, RotationStrategy, Target, TargetKind};
 
@@ -129,6 +130,16 @@ fn build_console_filter() -> env_filter::Filter {
     }
 
     builder.build()
+}
+
+/// Shows the main window on the settings page `section`, such as "languages".
+pub(crate) fn show_settings_section(app: &AppHandle, section: &str) {
+    show_main_window(app);
+    if let Some(main_window) = app.get_webview_window("main") {
+        if let Err(e) = main_window.emit("open-settings-section", section) {
+            log::warn!("Failed to open the {section} settings: {e}");
+        }
+    }
 }
 
 pub(crate) fn show_main_window(app: &AppHandle) {
@@ -305,8 +316,6 @@ pub fn run() {
         shortcut::get_unavailable_shortcuts,
         shortcut::change_start_hidden_setting,
         shortcut::change_autostart_setting,
-        shortcut::change_selected_language_setting,
-        shortcut::change_kokoro_voice_setting,
         shortcut::change_overlay_position_setting,
         shortcut::change_model_unload_timeout_setting,
         shortcut::suspend_shortcuts,
@@ -324,7 +333,6 @@ pub fn run() {
         commands::initialize_enigo,
         commands::initialize_shortcuts,
         commands::models::get_available_models,
-        commands::models::get_kokoro_voices,
         commands::models::download_model,
         commands::models::delete_model,
         commands::models::cancel_download,
@@ -347,6 +355,12 @@ pub fn run() {
         commands::history::update_history_limit,
         commands::history::update_history_retention_period,
         commands::history::set_history_enabled,
+        commands::languages::get_languages,
+        commands::languages::set_auto_detect_language,
+        commands::languages::add_language,
+        commands::languages::remove_language,
+        commands::languages::reorder_languages,
+        commands::languages::set_language_voice,
     ]);
 
     #[cfg(debug_assertions)] // <- Only export on non-release builds

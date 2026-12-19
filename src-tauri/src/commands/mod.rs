@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod history;
+pub mod languages;
 pub mod models;
 
 use crate::managers::history::HistoryManager;

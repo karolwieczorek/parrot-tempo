@@ -86,6 +86,12 @@ function App() {
       listen("tts-no-selection", () => {
         toast.error(t("toasts.noSelection"));
       }),
+      // The tray menu opens a settings page, such as "languages".
+      listen<string>("open-settings-section", (event) => {
+        if (event.payload in SECTIONS_CONFIG) {
+          setCurrentSection(event.payload as SidebarSection);
+        }
+      }),
     ]);
 
     return () => {

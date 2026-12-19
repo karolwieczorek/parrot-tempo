@@ -21,6 +21,7 @@ pub enum MenuIcon {
     Pause,
     Stop,
     Gauge,
+    Languages,
     User,
     Chip,
     Gear,
@@ -53,6 +54,7 @@ impl MenuIcon {
             MenuIcon::Pause => files!("pause"),
             MenuIcon::Stop => files!("stop"),
             MenuIcon::Gauge => files!("gauge"),
+            MenuIcon::Languages => files!("languages"),
             MenuIcon::User => files!("user"),
             MenuIcon::Chip => files!("chip"),
             MenuIcon::Gear => files!("gear"),
@@ -268,7 +270,7 @@ pub mod native {
 mod tests {
     use super::*;
 
-    const ALL: [MenuIcon; 11] = [
+    const ALL: [MenuIcon; 12] = [
         MenuIcon::Parrot,
         MenuIcon::Play,
         MenuIcon::Clipboard,
@@ -276,6 +278,7 @@ mod tests {
         MenuIcon::Pause,
         MenuIcon::Stop,
         MenuIcon::Gauge,
+        MenuIcon::Languages,
         MenuIcon::User,
         MenuIcon::Chip,
         MenuIcon::Gear,

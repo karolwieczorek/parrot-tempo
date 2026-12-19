@@ -63,22 +63,6 @@ async changeAutostartSetting(enabled: boolean) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async changeSelectedLanguageSetting(language: string) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("change_selected_language_setting", { language }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async changeKokoroVoiceSetting(voice: string | null) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("change_kokoro_voice_setting", { voice }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
 async changeOverlayPositionSetting(position: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_overlay_position_setting", { position }) };
@@ -212,14 +196,6 @@ async initializeShortcuts() : Promise<Result<null, string>> {
 async getAvailableModels() : Promise<Result<ModelInfo[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_available_models") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-async getKokoroVoices() : Promise<Result<string[], string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("get_kokoro_voices") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -401,6 +377,64 @@ async setHistoryEnabled(enabled: boolean) : Promise<Result<null, string>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * What the Languages page shows.
+ */
+async getLanguages() : Promise<LanguagesView> {
+    return await TAURI_INVOKE("get_languages");
+},
+async setAutoDetectLanguage(enabled: boolean) : Promise<Result<LanguagesView, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_auto_detect_language", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Saves a language, at the end of the list.
+ */
+async addLanguage(code: string) : Promise<Result<LanguagesView, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_language", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Removes a saved language. Refused for the last one.
+ */
+async removeLanguage(code: string) : Promise<Result<LanguagesView, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_language", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Puts the saved languages in the order of `codes`.
+ */
+async reorderLanguages(codes: string[]) : Promise<Result<LanguagesView, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reorder_languages", { codes }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Chooses the voice that reads a saved language.
+ */
+async setLanguageVoice(code: string, voice: string) : Promise<Result<LanguagesView, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_language_voice", { code, voice }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -414,7 +448,23 @@ async setHistoryEnabled(enabled: boolean) : Promise<Result<null, string>> {
 
 /** user-defined types **/
 
-export type AppSettings = { bindings: Partial<{ [key in string]: ShortcutBinding }>; start_hidden?: boolean; autostart_enabled?: boolean; selected_model?: string; selected_output_device?: string | null; selected_language?: string; selected_kokoro_voice?: string | null; overlay_position?: OverlayPosition; log_level?: LogLevel; model_unload_timeout?: ModelUnloadTimeout; history_limit?: number; history_retention_period?: HistoryRetentionPeriod; 
+export type AppSettings = { bindings: Partial<{ [key in string]: ShortcutBinding }>; start_hidden?: boolean; autostart_enabled?: boolean; selected_model?: string; selected_output_device?: string | null; 
+/**
+ * On: each text is read in the saved language it is written in, or in
+ * the first one when that can't be told. Off: one language reads
+ * everything.
+ */
+auto_detect_language?: boolean; 
+/**
+ * The saved languages, in the order the tray menu lists them. Never
+ * empty once loaded.
+ */
+languages?: SavedLanguage[]; 
+/**
+ * The saved language the tray menu chose to read everything while
+ * auto-detect is off. `None`: the first one.
+ */
+chosen_language?: string | null; overlay_position?: OverlayPosition; log_level?: LogLevel; model_unload_timeout?: ModelUnloadTimeout; history_limit?: number; history_retention_period?: HistoryRetentionPeriod; 
 /**
  * Off: nothing read is saved to disk, and turning it off deletes what
  * was saved.
@@ -424,6 +474,24 @@ export type AudioDevice = { index: string; name: string; is_default: boolean }
 export type EngineType = "Kokoro"
 export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; text: string }
 export type HistoryRetentionPeriod = "never" | "preserve_limit" | "days3" | "weeks2" | "months3"
+export type LanguageOption = { code: string; name: string }
+/**
+ * The saved languages as the Languages page shows them.
+ */
+export type LanguagesView = { auto_detect: boolean; 
+/**
+ * The code of the saved language that reads everything while
+ * auto-detect is off.
+ */
+in_use: string; 
+/**
+ * The system's locale: "en-US". Empty when the system doesn't say.
+ */
+system_locale: string; saved: SavedLanguageView[]; 
+/**
+ * The languages that can still be added, in the order they are offered.
+ */
+addable: LanguageOption[] }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
 /**
  * A single file that must be downloaded as part of a multi-file model.
@@ -461,6 +529,40 @@ filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boole
 components: ModelComponent[] }
 export type ModelUnloadTimeout = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1" | "sec_5"
 export type OverlayPosition = "none" | "bottom"
+/**
+ * A language the user saved, with the voice that reads it.
+ */
+export type SavedLanguage = { 
+/**
+ * "system", or a language's code such as "en-GB".
+ */
+code: string; 
+/**
+ * The voice that reads it. `None`: the language's default voice.
+ */
+voice?: string | null }
+export type SavedLanguageView = { 
+/**
+ * "system", or a language's code such as "en-GB".
+ */
+code: string; name: string; 
+/**
+ * Shown under the name: the code, or the system's locale.
+ */
+tag: string; 
+/**
+ * Only on "Use System Language", when Kokoro has no voice for the
+ * system's language: the name of the language that reads instead.
+ */
+fallback: string | null; 
+/**
+ * The voice that reads it.
+ */
+voice: string; 
+/**
+ * The voices of its language, to choose from.
+ */
+voices: string[] }
 export type ShortcutBinding = { id: string; name: string; description: string; 
 /**
  * The keys Reset gives back. Empty when the action has no default keys.

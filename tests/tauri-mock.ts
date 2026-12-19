@@ -12,6 +12,7 @@ const binding = (id: string, name: string, keys: string, enabled: boolean) => ({
 // A new install: Read selection is on, play/pause has keys but is off, the
 // other actions have no keys.
 export const defaultSettings = {
+  auto_detect_language: true,
   autostart_enabled: false,
   bindings: {
     speak: binding("speak", "Read selection", "ctrl+space", true),
@@ -20,19 +21,72 @@ export const defaultSettings = {
     read_clipboard: binding("read_clipboard", "Read clipboard", "", false),
     read_last: binding("read_last", "Read last text again", "", false),
   },
+  chosen_language: null,
   history_enabled: true,
   history_limit: 3,
   history_retention_period: "preserve_limit",
+  languages: [{ code: "system", voice: null }],
   log_level: "debug",
   model_unload_timeout: "never",
   overlay_position: "none",
-  selected_kokoro_voice: null,
-  selected_language: "auto",
   selected_model: "kokoro",
   selected_output_device: null,
   start_hidden: false,
   tts_speed: 1.0,
 };
+
+const VOICES: Record<string, string[]> = {
+  "en-US": ["af_heart", "af_bella", "am_michael", "am_puck"],
+  "en-GB": ["bf_emma", "bm_george", "bm_lewis"],
+  es: ["ef_dora", "em_alex", "em_santa"],
+  fr: ["ff_siwis"],
+  hi: ["hf_alpha", "hm_omega"],
+  it: ["if_sara", "im_nicola"],
+  ja: ["jf_alpha", "jf_nezumi", "jm_kumo"],
+  "pt-BR": ["pf_dora", "pm_alex"],
+  zh: ["zf_xiaobei", "zm_yunxi"],
+};
+
+const LANGUAGE_NAMES: Record<string, string> = {
+  system: "Use System Language",
+  "en-US": "English (US)",
+  "en-GB": "English (UK)",
+  es: "Spanish",
+  fr: "French",
+  hi: "Hindi",
+  it: "Italian",
+  ja: "Japanese",
+  "pt-BR": "Portuguese (Brazil)",
+  zh: "Mandarin",
+};
+
+/** A saved language's row as the backend describes it, on US English Windows. */
+export const savedLanguage = (code: string, voice?: string) => {
+  const language = code === "system" ? "en-US" : code;
+  return {
+    code,
+    name: LANGUAGE_NAMES[code],
+    tag: language,
+    fallback: null as string | null,
+    voice: voice ?? VOICES[language][0],
+    voices: VOICES[language],
+  };
+};
+
+/** What the backend answers for the Languages page with these saved rows. */
+export const languagesView = (
+  saved: ReturnType<typeof savedLanguage>[],
+  change: object = {},
+) => ({
+  auto_detect: true,
+  in_use: saved[0].code,
+  system_locale: "en-US",
+  saved,
+  addable: Object.entries(LANGUAGE_NAMES)
+    .filter(([code]) => !saved.some((row) => row.code === code))
+    .map(([code, name]) => ({ code, name })),
+  ...change,
+});
 
 export type InvokeCall = { cmd: string; args: unknown };
 
@@ -48,7 +102,7 @@ export async function mockTauri(
   overrides: Record<string, unknown> = {},
 ) {
   await page.addInitScript(
-    ({ settings, overrides }) => {
+    ({ settings, languages, overrides }) => {
       const calls: { cmd: string; args: unknown }[] = [];
       const callbacks = new Map<number, unknown>();
       let nextId = 1;
@@ -57,6 +111,7 @@ export async function mockTauri(
         get_default_settings: settings,
         has_any_models_available: true,
         get_unavailable_shortcuts: [],
+        get_languages: languages,
         get_keyboard_implementation: "tauri",
         "plugin:app|version": "0.0.0-test",
         "plugin:app|name": "Parrot",
@@ -109,7 +164,12 @@ export async function mockTauri(
         },
       };
     },
-    { settings: defaultSettings, overrides },
+    {
+      settings: defaultSettings,
+      // A new install: only "Use System Language".
+      languages: languagesView([savedLanguage("system")]),
+      overrides,
+    },
   );
 }
 

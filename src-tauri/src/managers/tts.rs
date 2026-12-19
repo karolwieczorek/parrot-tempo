@@ -1,4 +1,4 @@
-use crate::model_families::kokoro::phonemizer::voice_lang;
+use crate::languages::{self, SavedLanguage, SystemLanguage};
 use crate::model_families::{self, LoadContext, SpeechEngine};
 use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -18,7 +18,7 @@ use crate::managers::playback::{caption_index, SharedTimeline, Timeline, Timelin
 use crate::overlay::{
     emit_overlay_progress, hide_speaking_overlay, show_overlay_caption, show_speaking_overlay,
 };
-use crate::settings::{get_settings, AppSettings, ModelUnloadTimeout};
+use crate::settings::{get_settings, ModelUnloadTimeout};
 use crate::text_normalization::normalize_text_for_tts;
 
 /// The built-in default model.
@@ -72,6 +72,8 @@ pub struct TTSManager {
     known_voices: Arc<Mutex<Vec<String>>>,
     /// The text read last, for reading it again.
     last_text: Mutex<Option<String>>,
+    /// The saved language auto-detect read the last text in, by its code.
+    last_auto_language: Arc<Mutex<Option<String>>>,
     app_handle: AppHandle,
     model_manager: Arc<ModelManager>,
     is_loading: Arc<Mutex<bool>>,
@@ -166,6 +168,7 @@ impl TTSManager {
             loaded_model_id,
             known_voices: Arc::new(Mutex::new(Vec::new())),
             last_text: Mutex::new(None),
+            last_auto_language: Arc::new(Mutex::new(None)),
             app_handle: app_handle.clone(),
             model_manager,
             is_loading,
@@ -366,27 +369,11 @@ impl TTSManager {
         crate::tray_menu::refresh(&self.app_handle);
     }
 
-    /// Returns all available Kokoro voices in sorted order.
-    /// Triggers loading when needed and waits for the load cycle to finish.
-    pub fn get_available_voices(&self) -> Result<Vec<String>> {
-        if !self.is_model_loaded() {
-            self.initiate_model_load();
-            self.wait_for_pending_model_load()?;
-        }
-
-        if !engine_is_loaded(&self.engine) {
-            return Err(anyhow!(
-                "Kokoro model is not loaded. Install model files and try again."
-            ));
-        }
-
-        let voices = collect_available_voices(&self.engine);
-
-        if voices.is_empty() {
-            return Err(anyhow!("No Kokoro voices were found in the loaded model."));
-        }
-
-        Ok(voices)
+    /// The code of the saved language auto-detect read the last text in:
+    /// the one it detected, or the first one when it was unsure. `None`
+    /// until a text has been read with auto-detect on.
+    pub fn last_auto_language(&self) -> Option<String> {
+        self.last_auto_language.lock().ok()?.clone()
     }
 
     /// Returns the loaded model's id, `None` when nothing is loaded.
@@ -455,6 +442,7 @@ impl TTSManager {
         let lifecycle_state = Arc::clone(&self.lifecycle_state);
         let current_sink = Arc::clone(&self.current_sink);
         let current_playback = Arc::clone(&self.current_playback);
+        let last_auto_language = Arc::clone(&self.last_auto_language);
         let app_handle = self.app_handle.clone();
 
         thread::spawn(move || {
@@ -509,9 +497,41 @@ impl TTSManager {
                 normalized_text.len()
             );
 
-            let selected_voice = resolve_voice(&tts_settings, &collect_available_voices(&engine));
+            // The language that reads this text, then its voice.
+            let system = SystemLanguage::current();
+            let picking_started = Instant::now();
+            let pick = languages::pick(
+                &tts_settings.languages,
+                tts_settings.auto_detect_language,
+                tts_settings.chosen_language.as_deref(),
+                &text,
+                &system,
+            );
+            let entry = tts_settings
+                .languages
+                .get(pick.index)
+                .cloned()
+                .unwrap_or_else(SavedLanguage::system);
+            let language = entry.language(&system);
+            let selected_voice = entry.voice(&system, &collect_available_voices(&engine));
+            debug!(
+                "Reading in {} ({}, picked in {}us)",
+                language.name,
+                match (tts_settings.auto_detect_language, pick.detected) {
+                    (false, _) => "auto-detect is off",
+                    (true, true) => "detected",
+                    (true, false) => "not detected, so the first saved language",
+                },
+                picking_started.elapsed().as_micros()
+            );
+            if tts_settings.auto_detect_language {
+                // The tray menu says what auto-detect last read in.
+                *last_auto_language.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some(entry.code.clone());
+                crate::tray_menu::refresh(&app_handle);
+            }
 
-            let chunks = split_for_playback(&normalized_text, sentence_language(&selected_voice));
+            let chunks = split_for_playback(&normalized_text, language.sentences);
             if chunks.is_empty() {
                 fail("No readable text found for TTS.");
                 return;
@@ -773,34 +793,6 @@ impl TTSManager {
         }
 
         end_speech_ui(&self.app_handle);
-    }
-
-    fn wait_for_pending_model_load(&self) -> Result<()> {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let mut loading = self.is_loading.lock().unwrap_or_else(|p| p.into_inner());
-        while *loading {
-            let now = Instant::now();
-            if now >= deadline {
-                return Err(anyhow!(
-                    "Timed out while waiting for Kokoro model loading to finish."
-                ));
-            }
-
-            let remaining = deadline.saturating_duration_since(now);
-            let (next_loading, wait_result) = self
-                .loading_condvar
-                .wait_timeout(loading, remaining)
-                .unwrap_or_else(|p| p.into_inner());
-            loading = next_loading;
-
-            if wait_result.timed_out() && *loading {
-                return Err(anyhow!(
-                    "Timed out while waiting for Kokoro model loading to finish."
-                ));
-            }
-        }
-
-        Ok(())
     }
 }
 
@@ -1141,125 +1133,6 @@ fn clear_active_request_if_owned(active_request: &Arc<AtomicU64>, request_id: u6
     let _ = active_request.compare_exchange(request_id, 0, Ordering::SeqCst, Ordering::SeqCst);
 }
 
-/// The voice that reads with these settings: the chosen voice when
-/// `available_voices` has it, else the default voice for the chosen language
-/// (the system's when that is "auto").
-pub fn resolve_voice(settings: &AppSettings, available_voices: &[String]) -> String {
-    let language = if settings.selected_language == "auto" {
-        tauri_plugin_os::locale().map(|locale| locale.replace('_', "-"))
-    } else {
-        Some(settings.selected_language.clone())
-    };
-    select_kokoro_voice_for_text(
-        language.as_deref(),
-        settings.selected_kokoro_voice.as_deref(),
-        available_voices,
-    )
-}
-
-fn select_kokoro_voice_for_text(
-    language_hint: Option<&str>,
-    selected_voice_override: Option<&str>,
-    available_voices: &[String],
-) -> String {
-    if let Some(preferred_voice) =
-        resolve_preferred_voice_selection(selected_voice_override, available_voices)
-    {
-        return preferred_voice;
-    }
-
-    let preferred_language = normalize_kokoro_language_code(language_hint).unwrap_or("en-us");
-
-    select_voice_for_language(preferred_language, available_voices)
-}
-
-fn resolve_preferred_voice_selection(
-    preferred_voice: Option<&str>,
-    available_voices: &[String],
-) -> Option<String> {
-    let preferred = preferred_voice?.trim();
-    if preferred.is_empty() {
-        return None;
-    }
-
-    available_voices
-        .iter()
-        .find(|voice| voice.eq_ignore_ascii_case(preferred))
-        .cloned()
-}
-
-/// The first voice for `language`, else the first English voice, else the
-/// first voice. `available_voices` is sorted and de-duplicated.
-fn select_voice_for_language(language: &str, available_voices: &[String]) -> String {
-    voice_prefixes_for_language(language)
-        .iter()
-        .chain(voice_prefixes_for_language("en-us"))
-        .find_map(|prefix| available_voices.iter().find(|v| v.starts_with(prefix)))
-        .or(available_voices.first())
-        .cloned()
-        .unwrap_or_else(|| "af_heart".to_string())
-}
-
-/// Voice name prefixes to try for `language`, in order: the default voice
-/// where there is one, then any voice for the language in alphabetical order.
-fn voice_prefixes_for_language(language: &str) -> &'static [&'static str] {
-    match language {
-        "en-gb" => &["bm_lewis", "bf_", "bm_"],
-        "es" => &["ef_", "em_"],
-        "fr" => &["ff_"],
-        "hi" => &["hf_", "hm_"],
-        "it" => &["if_", "im_"],
-        "ja" => &["jf_", "jm_"],
-        "pt-br" => &["pf_", "pm_"],
-        "cmn" => &["zf_", "zm_"],
-        _ => &["af_heart", "af_", "am_"],
-    }
-}
-
-fn normalize_kokoro_language_code(language: Option<&str>) -> Option<&'static str> {
-    let raw = language?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-
-    let normalized = raw.to_ascii_lowercase().replace('_', "-");
-    let base = normalized.split('-').next().unwrap_or_default();
-
-    if matches!(normalized.as_str(), "en-gb" | "en-uk") {
-        return Some("en-gb");
-    }
-    if matches!(
-        normalized.as_str(),
-        "zh-hans"
-            | "zh-hant"
-            | "zh-cn"
-            | "zh-tw"
-            | "zh-hk"
-            | "cmn"
-            | "cmn-hans"
-            | "cmn-hant"
-            | "yue"
-            | "yue-hk"
-    ) {
-        return Some("cmn");
-    }
-    if normalized == "pt-br" {
-        return Some("pt-br");
-    }
-
-    match base {
-        "en" => Some("en-us"),
-        "es" => Some("es"),
-        "fr" => Some("fr"),
-        "hi" => Some("hi"),
-        "it" => Some("it"),
-        "ja" | "jp" => Some("ja"),
-        "pt" => Some("pt-br"),
-        "zh" => Some("cmn"),
-        _ => None,
-    }
-}
-
 fn clear_sink_if_owned_by_request(current_sink: &Arc<Mutex<Option<ActiveSink>>>, request_id: u64) {
     if let Ok(mut sink_guard) = current_sink.lock() {
         let is_owned = sink_guard
@@ -1320,16 +1193,6 @@ fn open_output_stream(app_handle: &AppHandle) -> std::result::Result<MixerDevice
 
 /// Longest first chunk. About 1 s of synthesis on an M1 Max with the uint8 model.
 const FIRST_CHUNK_MAX_CHARS: usize = 80;
-
-/// sentencex language code for a voice, e.g. "af_heart" -> "en", "zf_xiaobei" -> "zh".
-fn sentence_language(voice: &str) -> &'static str {
-    match voice_lang(voice) {
-        "en-us" | "en-gb" => "en",
-        "pt-br" => "pt",
-        "cmn" => "zh",
-        lang => lang,
-    }
-}
 
 /// Splits text into sentences to synthesize one at a time, as kokoro.js does.
 /// A chunk may be at most as long as the text queued before it (or
@@ -1400,10 +1263,8 @@ const OVERLAY_TICK: Duration = Duration::from_millis(50);
 #[cfg(test)]
 mod tests {
     use super::{
-        caption_pages, normalize_kokoro_language_code, request_is_active,
-        select_kokoro_voice_for_text, select_voice_for_language, sentence_language,
-        split_for_playback, take_engine_for_active_request, CAPTION_MAX_CHARS,
-        FIRST_CHUNK_MAX_CHARS,
+        caption_pages, request_is_active, split_for_playback, take_engine_for_active_request,
+        CAPTION_MAX_CHARS, FIRST_CHUNK_MAX_CHARS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1502,16 +1363,6 @@ mod tests {
         assert!(split_for_playback("   \n\t ", "en").is_empty());
     }
 
-    #[test]
-    fn maps_voices_to_sentence_languages() {
-        assert_eq!(sentence_language("af_heart"), "en");
-        assert_eq!(sentence_language("bf_emma"), "en");
-        assert_eq!(sentence_language("pf_dora"), "pt");
-        assert_eq!(sentence_language("zf_xiaobei"), "zh");
-        assert_eq!(sentence_language("jf_alpha"), "ja");
-        assert_eq!(sentence_language("hf_alpha"), "hi");
-    }
-
     /// Models the single-engine pipeline: chunks are synthesized one after
     /// another while earlier ones play, audio length is proportional to chunk
     /// length, and synthesis takes `rtf` times the audio length. Returns total
@@ -1567,118 +1418,6 @@ Finally, the third paragraph closes the test. If you can hear this sentence, pla
             let stall = simulated_playback_stall_secs(&chunks, rtf);
             assert!(stall < 0.25, "rtf={rtf}: player stalled {stall:.2}s");
         }
-    }
-
-    #[test]
-    fn selects_french_voice_when_available() {
-        let voices = vec![
-            "af_heart".to_string(),
-            "ff_siwis".to_string(),
-            "bf_emma".to_string(),
-        ];
-        let selected = select_kokoro_voice_for_text(Some("fr"), None, &voices);
-        assert_eq!(selected, "ff_siwis");
-    }
-
-    #[test]
-    fn normalizes_all_kokoro_supported_languages() {
-        assert_eq!(normalize_kokoro_language_code(Some("en-US")), Some("en-us"));
-        assert_eq!(normalize_kokoro_language_code(Some("en-GB")), Some("en-gb"));
-        assert_eq!(normalize_kokoro_language_code(Some("es-AR")), Some("es"));
-        assert_eq!(normalize_kokoro_language_code(Some("fr-CA")), Some("fr"));
-        assert_eq!(normalize_kokoro_language_code(Some("hi-IN")), Some("hi"));
-        assert_eq!(normalize_kokoro_language_code(Some("it-IT")), Some("it"));
-        assert_eq!(normalize_kokoro_language_code(Some("ja-JP")), Some("ja"));
-        assert_eq!(normalize_kokoro_language_code(Some("pt-PT")), Some("pt-br"));
-        assert_eq!(normalize_kokoro_language_code(Some("zh-Hant")), Some("cmn"));
-        assert_eq!(normalize_kokoro_language_code(Some("zh-CN")), Some("cmn"));
-        assert_eq!(normalize_kokoro_language_code(Some("yue")), Some("cmn"));
-        assert_eq!(normalize_kokoro_language_code(Some("cmn")), Some("cmn"));
-    }
-
-    #[test]
-    fn selects_voice_for_each_supported_kokoro_language() {
-        let voices = vec![
-            "af_heart".to_string(),
-            "bf_emma".to_string(),
-            "ef_dora".to_string(),
-            "ff_siwis".to_string(),
-            "hf_beta".to_string(),
-            "if_alpha".to_string(),
-            "jf_alpha".to_string(),
-            "pf_dora".to_string(),
-            "zf_xiaobei".to_string(),
-        ];
-
-        assert!(select_voice_for_language("en-us", &voices).starts_with("af_"));
-        assert!(select_voice_for_language("en-gb", &voices).starts_with("bf_"));
-        assert!(select_voice_for_language("es", &voices).starts_with("ef_"));
-        assert!(select_voice_for_language("fr", &voices).starts_with("ff_"));
-        assert!(select_voice_for_language("hi", &voices).starts_with("hf_"));
-        assert!(select_voice_for_language("it", &voices).starts_with("if_"));
-        assert!(select_voice_for_language("ja", &voices).starts_with("jf_"));
-        assert!(select_voice_for_language("pt-br", &voices).starts_with("pf_"));
-        assert!(select_voice_for_language("cmn", &voices).starts_with("zf_"));
-    }
-
-    #[test]
-    fn english_defaults_to_heart_and_lewis() {
-        // Sorted like the real voice pack, where alloy and alice sort first.
-        let voices: Vec<String> = [
-            "af_alloy",
-            "af_bella",
-            "af_heart",
-            "am_adam",
-            "bf_alice",
-            "bf_emma",
-            "bm_daniel",
-            "bm_lewis",
-        ]
-        .map(String::from)
-        .to_vec();
-
-        assert_eq!(
-            select_kokoro_voice_for_text(Some("en-US"), None, &voices),
-            "af_heart"
-        );
-        assert_eq!(
-            select_kokoro_voice_for_text(Some("en-GB"), None, &voices),
-            "bm_lewis"
-        );
-        // Languages without a voice fall back to the English default.
-        assert_eq!(
-            select_kokoro_voice_for_text(Some("de"), None, &voices),
-            "af_heart"
-        );
-    }
-
-    #[test]
-    fn falls_back_to_the_first_voice_when_the_default_is_missing() {
-        let voices: Vec<String> = ["af_alloy", "af_bella", "bf_alice"]
-            .map(String::from)
-            .to_vec();
-
-        assert_eq!(select_voice_for_language("en-us", &voices), "af_alloy");
-        assert_eq!(select_voice_for_language("en-gb", &voices), "bf_alice");
-    }
-
-    #[test]
-    fn selected_voice_override_has_priority() {
-        let voices = vec![
-            "af_heart".to_string(),
-            "ff_siwis".to_string(),
-            "jf_alpha".to_string(),
-        ];
-
-        let selected = select_kokoro_voice_for_text(Some("fr"), Some("jf_alpha"), &voices);
-        assert_eq!(selected, "jf_alpha");
-    }
-
-    #[test]
-    fn selected_voice_override_falls_back_when_unavailable() {
-        let voices = vec!["af_heart".to_string(), "ff_siwis".to_string()];
-        let selected = select_kokoro_voice_for_text(Some("fr"), Some("jf_alpha"), &voices);
-        assert_eq!(selected, "ff_siwis");
     }
 
     #[test]

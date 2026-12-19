@@ -2,6 +2,7 @@ import React from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
   Cpu,
+  Globe,
   History,
   Info,
   Keyboard,
@@ -15,6 +16,7 @@ import { formatKeyCombination, type OSType } from "../lib/utils/keyboard";
 import {
   GeneralSettings,
   ShortcutsSettings,
+  LanguagesSettings,
   HistorySettings,
   AboutSettings,
   ModelsSettings,
@@ -69,6 +71,11 @@ export const SECTIONS_CONFIG = {
     labelKey: "sidebar.shortcuts",
     icon: Keyboard,
     component: ShortcutsSettings,
+  },
+  languages: {
+    labelKey: "sidebar.languages",
+    icon: Globe,
+    component: LanguagesSettings,
   },
   models: {
     labelKey: "sidebar.models",

@@ -13,7 +13,9 @@ use tauri::tray::TrayIcon;
 use tauri::{AppHandle, Manager, Wry};
 
 use crate::actions;
-use crate::managers::tts::{self, ReadingPhase, TTSManager};
+use crate::commands::languages as language_settings;
+use crate::languages::{self, Language, SavedLanguage, SystemLanguage};
+use crate::managers::tts::{ReadingPhase, TTSManager};
 use crate::menu_icons::{self, MenuIcon};
 use crate::settings::{
     self, AppSettings, PLAY_PAUSE_BINDING, READ_CLIPBOARD_BINDING, READ_LAST_BINDING,
@@ -28,8 +30,13 @@ pub const SPEEDS: [f32; 5] = [0.75, 1.0, 1.25, 1.5, 2.0];
 pub const MAX_VOICES: usize = 8;
 
 const SPEED_ID_PREFIX: &str = "speed:";
+const LANGUAGE_ID_PREFIX: &str = "language:";
+const AUTO_LANGUAGE_ID: &str = "auto_language";
+const EDIT_LANGUAGES_ID: &str = "edit_languages";
 const VOICE_ID_PREFIX: &str = "voice:";
 const MORE_VOICES_ID: &str = "more_voices";
+/// The settings page the Language and Voice submenus open.
+const LANGUAGES_PAGE: &str = "languages";
 
 /// A row of the menu that isn't a separator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +48,7 @@ pub enum Row {
     Pause,
     Stop,
     Speed,
+    Language,
     Voice,
     Unload,
     Settings,
@@ -48,7 +56,7 @@ pub enum Row {
 }
 
 /// The menu from top to bottom. `None` is a separator.
-const LAYOUT: [Option<Row>; 14] = [
+const LAYOUT: [Option<Row>; 15] = [
     Some(Row::Header),
     None,
     Some(Row::ReadSelection),
@@ -58,6 +66,7 @@ const LAYOUT: [Option<Row>; 14] = [
     Some(Row::Stop),
     None,
     Some(Row::Speed),
+    Some(Row::Language),
     Some(Row::Voice),
     None,
     Some(Row::Unload),
@@ -76,6 +85,7 @@ impl Row {
             Row::Pause => "pause",
             Row::Stop => "stop",
             Row::Speed => "speed",
+            Row::Language => "language",
             Row::Voice => "voice",
             Row::Unload => "unload_model",
             Row::Settings => "settings",
@@ -106,10 +116,7 @@ pub struct MenuState {
     pub model_loaded: bool,
     pub has_last_text: bool,
     pub speed: f32,
-    /// The voice that reads now.
-    pub voice: String,
-    /// The voices the Voice submenu lists.
-    pub voices: Vec<String>,
+    pub language: LanguageState,
     /// The shortcuts that are switched on in settings, ready to show
     /// ("Ctrl+Space"). `None` for one that is off or has no keys.
     pub read_shortcut: Option<String>,
@@ -121,6 +128,79 @@ pub struct MenuState {
     pub dark_menu: bool,
     /// Icon height in pixels, for the display's scale.
     pub icon_height: u32,
+}
+
+/// What the Language and Voice rows and their submenus show.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LanguageState {
+    /// Whether each text's language is detected.
+    pub auto_detect: bool,
+    /// What auto-detect read the last text in: "English". `None` until it
+    /// has read one.
+    pub detected: Option<String>,
+    /// The saved languages in order: code and name.
+    pub saved: Vec<(String, String)>,
+    /// The code of the saved language in use: the one that reads everything
+    /// while auto-detect is off, else the one the last text was read in.
+    pub in_use: String,
+    /// The name of the language in use. For "Use System Language" that is
+    /// the language it stands for.
+    pub name: String,
+    /// The voice that reads the language in use.
+    pub voice: String,
+    /// The voices of that language the Voice submenu lists.
+    pub voices: Vec<String>,
+}
+
+/// What the Language and Voice rows show for these settings. `last_auto` is
+/// the saved language auto-detect read the last text in, and `available`
+/// the voices to choose from.
+pub fn language_state(
+    settings: &AppSettings,
+    last_auto: Option<&str>,
+    system: &SystemLanguage,
+    available: &[String],
+) -> LanguageState {
+    let saved = &settings.languages;
+    let auto_detect = settings.auto_detect_language;
+    let is_saved = |code: &&str| saved.iter().any(|entry| entry.code == *code);
+    let last_auto = last_auto.filter(is_saved);
+    let in_use = if auto_detect {
+        last_auto
+    } else {
+        settings.chosen_language.as_deref()
+    };
+    let entry = saved
+        .get(languages::position(saved, in_use))
+        .cloned()
+        .unwrap_or_else(SavedLanguage::system);
+    let language = entry.language(system);
+    let voice = entry.voice(system, available);
+    let detected_name = |code: &str| {
+        let entry = saved.iter().find(|entry| entry.code == code)?;
+        Some(entry.language(system).detected_name.to_string())
+    };
+    LanguageState {
+        auto_detect,
+        detected: last_auto.filter(|_| auto_detect).and_then(detected_name),
+        saved: saved
+            .iter()
+            .map(|entry| (entry.code.clone(), saved_language_label(entry, system)))
+            .collect(),
+        voices: voice_shortlist(language, &voice, available),
+        voice,
+        name: language.name.to_string(),
+        in_use: entry.code,
+    }
+}
+
+/// A saved language's row in the Language submenu.
+fn saved_language_label(entry: &SavedLanguage, system: &SystemLanguage) -> String {
+    if entry.is_system() {
+        languages::SYSTEM_NAME.to_string()
+    } else {
+        entry.language(system).name.to_string()
+    }
 }
 
 /// What one row shows.
@@ -196,9 +276,20 @@ pub fn row_views(state: &MenuState) -> Vec<RowView> {
             MenuIcon::Gauge,
         ),
         view(
+            Row::Language,
+            "Language",
+            Some(if state.language.auto_detect {
+                "Auto".to_string()
+            } else {
+                state.language.name.clone()
+            }),
+            true,
+            MenuIcon::Languages,
+        ),
+        view(
             Row::Voice,
             "Voice",
-            Some(voice_label(&state.voice)),
+            Some(voice_label(&state.language.voice)),
             true,
             MenuIcon::User,
         ),
@@ -317,107 +408,11 @@ fn binding_label(settings: &AppSettings, id: &str) -> Option<String> {
     shortcut_label(&binding.current_binding)
 }
 
-/// Kokoro's voices by the first letter of their ids, which is the language.
-/// The first eight of a language are the ones the menu offers; the English
-/// ones are ordered by how well they read.
-const STANDARD_VOICES: [(char, &[&str]); 9] = [
-    (
-        'a',
-        &[
-            "af_heart",
-            "af_bella",
-            "af_nicole",
-            "af_sarah",
-            "af_aoede",
-            "am_michael",
-            "am_fenrir",
-            "am_puck",
-        ],
-    ),
-    (
-        'b',
-        &[
-            "bf_emma",
-            "bf_isabella",
-            "bm_george",
-            "bm_fable",
-            "bm_lewis",
-            "bf_alice",
-            "bf_lily",
-            "bm_daniel",
-        ],
-    ),
-    ('e', &["ef_dora", "em_alex", "em_santa"]),
-    ('f', &["ff_siwis"]),
-    ('h', &["hf_alpha", "hf_beta", "hm_omega", "hm_psi"]),
-    ('i', &["if_sara", "im_nicola"]),
-    (
-        'j',
-        &[
-            "jf_alpha",
-            "jf_gongitsune",
-            "jf_nezumi",
-            "jf_tebukuro",
-            "jm_kumo",
-        ],
-    ),
-    ('p', &["pf_dora", "pm_alex", "pm_santa"]),
-    (
-        'z',
-        &[
-            "zf_xiaobei",
-            "zf_xiaoni",
-            "zf_xiaoxiao",
-            "zf_xiaoyi",
-            "zm_yunjian",
-            "zm_yunxi",
-            "zm_yunxia",
-            "zm_yunyang",
-        ],
-    ),
-];
-
-fn standard_voices() -> Vec<String> {
-    let mut voices: Vec<String> = STANDARD_VOICES
-        .iter()
-        .flat_map(|(_, voices)| voices.iter().map(|voice| voice.to_string()))
-        .collect();
-    voices.sort_unstable();
-    voices
-}
-
-/// The voice that reads with these settings. `known` is what the model said
-/// it has; until it has loaded once, Kokoro's standard voices are assumed.
-fn current_voice(settings: &AppSettings, known: &[String]) -> String {
-    if known.is_empty() {
-        tts::resolve_voice(settings, &standard_voices())
-    } else {
-        tts::resolve_voice(settings, known)
-    }
-}
-
-/// The voices to offer next to `current`: up to `MAX_VOICES` of its
-/// language, the recommended ones first, and always `current` itself.
-/// `known` is what the model has; when it's empty the standard voices are
-/// offered.
-pub fn voice_shortlist(current: &str, known: &[String]) -> Vec<String> {
-    let language = current.chars().next();
-    let recommended = STANDARD_VOICES
-        .iter()
-        .find(|(letter, _)| Some(*letter) == language)
-        .map_or(&[][..], |(_, voices)| *voices);
-    let mut list: Vec<String> = recommended
-        .iter()
-        .filter(|voice| known.is_empty() || known.iter().any(|k| k == *voice))
-        .map(|voice| voice.to_string())
-        .collect();
-    for voice in known {
-        // Ids are `<language><gender>_<name>`: one without that shape has no
-        // language to share.
-        if voice.contains('_') && voice.chars().next() == language && !list.contains(voice) {
-            list.push(voice.clone());
-        }
-    }
+/// The voices to offer next to `current`, which reads `language`: up to
+/// `MAX_VOICES` of the language's voices among `available`, the ones that
+/// read best first, and always `current` itself.
+pub fn voice_shortlist(language: &Language, current: &str, available: &[String]) -> Vec<String> {
+    let mut list = language.voices(available);
     list.truncate(MAX_VOICES);
     if !list.iter().any(|voice| voice == current) {
         list.truncate(MAX_VOICES - 1);
@@ -432,8 +427,24 @@ pub fn voice_label(voice: &str) -> String {
     capitalized(name)
 }
 
-fn voice_id(voice: &str) -> String {
-    format!("{VOICE_ID_PREFIX}{voice}")
+/// The id of a voice's row: it names the saved language the voice is for.
+fn voice_id(language: &str, voice: &str) -> String {
+    format!("{VOICE_ID_PREFIX}{language}:{voice}")
+}
+
+/// The saved language's code and the voice in a voice row's id.
+fn voice_from_id(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix(VOICE_ID_PREFIX)?.split_once(':')
+}
+
+fn language_id(code: &str) -> String {
+    format!("{LANGUAGE_ID_PREFIX}{code}")
+}
+
+/// The Auto row's text: what auto-detect read the last text in, once it has.
+fn auto_label(detected: Option<&str>, right_aligned: bool) -> String {
+    let hint = detected.map(|language| format!("detects {language}"));
+    with_hint("Auto", hint.as_deref(), right_aligned)
 }
 
 /// A row's native item.
@@ -466,13 +477,26 @@ impl RowItem {
     }
 }
 
+/// The Voice submenu's rows.
+#[derive(Default)]
+struct ListedVoices {
+    /// The code of the saved language the voices are listed for.
+    language: String,
+    items: Vec<(String, CheckMenuItem<Wry>)>,
+}
+
 /// The native menu and what it shows now. Lives in Tauri's state.
 pub struct TrayMenu {
     menu: Menu<Wry>,
     rows: Vec<(Row, RowItem)>,
     speeds: Vec<(f32, CheckMenuItem<Wry>)>,
+    language_menu: Submenu<Wry>,
+    auto_language: CheckMenuItem<Wry>,
+    /// The saved languages' rows, by code.
+    languages: Mutex<Vec<(String, CheckMenuItem<Wry>)>>,
+    edit_languages: MenuItem<Wry>,
     voice_menu: Submenu<Wry>,
-    voices: Mutex<Vec<(String, CheckMenuItem<Wry>)>>,
+    voices: Mutex<ListedVoices>,
     more_voices: MenuItem<Wry>,
     /// The state the menu shows; `None` until the first sync.
     applied: Mutex<Option<MenuState>>,
@@ -497,7 +521,17 @@ impl TrayMenu {
             speed_menu.append(&item)?;
             speeds.push((speed, item));
         }
-        // Filled by the first sync, once the voices are known.
+        // Both filled by the first sync, from the settings and the voices.
+        let language_menu = Submenu::with_id(app, Row::Language.id(), "Language", true)?;
+        let auto_language =
+            CheckMenuItem::with_id(app, AUTO_LANGUAGE_ID, "Auto", true, false, None::<&str>)?;
+        let edit_languages = MenuItem::with_id(
+            app,
+            EDIT_LANGUAGES_ID,
+            "Edit languages...",
+            true,
+            None::<&str>,
+        )?;
         let voice_menu = Submenu::with_id(app, Row::Voice.id(), "Voice", true)?;
         let more_voices =
             MenuItem::with_id(app, MORE_VOICES_ID, "More voices...", true, None::<&str>)?;
@@ -511,6 +545,7 @@ impl TrayMenu {
             };
             let item = match row {
                 Row::Speed => RowItem::Submenu(speed_menu.clone()),
+                Row::Language => RowItem::Submenu(language_menu.clone()),
                 Row::Voice => RowItem::Submenu(voice_menu.clone()),
                 _ => RowItem::Item(IconMenuItem::with_id(
                     app,
@@ -538,8 +573,12 @@ impl TrayMenu {
             menu,
             rows,
             speeds,
+            language_menu,
+            auto_language,
+            languages: Mutex::new(Vec::new()),
+            edit_languages,
             voice_menu,
-            voices: Mutex::new(Vec::new()),
+            voices: Mutex::new(ListedVoices::default()),
             more_voices,
             applied: Mutex::new(None),
             #[cfg(windows)]
@@ -571,35 +610,85 @@ impl TrayMenu {
         for (speed, item) in &self.speeds {
             let _ = item.set_checked(is_speed(*speed, state.speed));
         }
-        self.sync_voices(app, &state);
+        self.sync_languages(app, &state.language);
+        self.sync_voices(app, &state.language);
         self.sync_icons(&views, &state);
     }
 
-    fn sync_voices(&self, app: &AppHandle, state: &MenuState) {
-        let mut items = self.voices.lock().unwrap_or_else(|e| e.into_inner());
-        if !items.iter().map(|(voice, _)| voice).eq(state.voices.iter()) {
-            if let Err(e) = self.list_voices(app, &mut items, &state.voices) {
-                warn!("Failed to list the voices in the tray menu: {e}");
+    fn sync_languages(&self, app: &AppHandle, state: &LanguageState) {
+        let mut items = self.languages.lock().unwrap_or_else(|e| e.into_inner());
+        let listed = items.iter().map(|(code, _)| code);
+        if items.is_empty() || !listed.eq(state.saved.iter().map(|(code, _)| code)) {
+            if let Err(e) = self.list_languages(app, &mut items, &state.saved) {
+                warn!("Failed to list the languages in the tray menu: {e}");
             }
         }
-        for (voice, item) in items.iter() {
+        let _ = self
+            .auto_language
+            .set_text(auto_label(state.detected.as_deref(), cfg!(windows)));
+        let _ = self.auto_language.set_checked(state.auto_detect);
+        for (code, item) in items.iter() {
+            let _ = item.set_checked(!state.auto_detect && *code == state.in_use);
+        }
+    }
+
+    /// Replaces the Language submenu's rows with Auto, `saved` and
+    /// "Edit languages...".
+    fn list_languages(
+        &self,
+        app: &AppHandle,
+        items: &mut Vec<(String, CheckMenuItem<Wry>)>,
+        saved: &[(String, String)],
+    ) -> tauri::Result<()> {
+        while self.language_menu.remove_at(0)?.is_some() {}
+        items.clear();
+        self.language_menu.append(&self.auto_language)?;
+        self.language_menu
+            .append(&PredefinedMenuItem::separator(app)?)?;
+        for (code, name) in saved {
+            let item =
+                CheckMenuItem::with_id(app, language_id(code), name, true, false, None::<&str>)?;
+            self.language_menu.append(&item)?;
+            items.push((code.clone(), item));
+        }
+        self.language_menu
+            .append(&PredefinedMenuItem::separator(app)?)?;
+        self.language_menu.append(&self.edit_languages)
+    }
+
+    fn sync_voices(&self, app: &AppHandle, state: &LanguageState) {
+        let mut listed = self.voices.lock().unwrap_or_else(|e| e.into_inner());
+        let same = listed.language == state.in_use
+            && listed
+                .items
+                .iter()
+                .map(|(voice, _)| voice)
+                .eq(state.voices.iter());
+        if !same {
+            if let Err(e) = self.list_voices(app, &mut listed.items, state) {
+                warn!("Failed to list the voices in the tray menu: {e}");
+            }
+            listed.language = state.in_use.clone();
+        }
+        for (voice, item) in listed.items.iter() {
             let _ = item.set_checked(*voice == state.voice);
         }
     }
 
-    /// Replaces the Voice submenu's rows with `voices` and "More voices...".
+    /// Replaces the Voice submenu's rows with the voices of the language in
+    /// use and "More voices...".
     fn list_voices(
         &self,
         app: &AppHandle,
         items: &mut Vec<(String, CheckMenuItem<Wry>)>,
-        voices: &[String],
+        state: &LanguageState,
     ) -> tauri::Result<()> {
         while self.voice_menu.remove_at(0)?.is_some() {}
         items.clear();
-        for voice in voices {
+        for voice in &state.voices {
             let item = CheckMenuItem::with_id(
                 app,
-                voice_id(voice),
+                voice_id(&state.in_use, voice),
                 voice_label(voice),
                 true,
                 false,
@@ -664,8 +753,13 @@ fn current_state(app: &AppHandle) -> MenuState {
     let settings = settings::get_settings(app);
     let speech = app.try_state::<Arc<TTSManager>>();
     let speech = speech.as_deref();
-    let known = speech.map(|s| s.known_voices()).unwrap_or_default();
-    let voice = current_voice(&settings, &known);
+    let last_auto = speech.and_then(|s| s.last_auto_language());
+    let language = language_state(
+        &settings,
+        last_auto.as_deref(),
+        &SystemLanguage::current(),
+        &language_settings::available_voices(app),
+    );
     let scale = app
         .primary_monitor()
         .ok()
@@ -680,8 +774,7 @@ fn current_state(app: &AppHandle) -> MenuState {
         model_loaded: speech.is_some_and(|s| s.has_loaded_model()),
         has_last_text: speech.is_some_and(|s| s.last_text().is_some()),
         speed: settings.tts_speed,
-        voices: voice_shortlist(&voice, &known),
-        voice,
+        language,
         read_shortcut: binding_label(&settings, SPEAK_BINDING),
         clipboard_shortcut: binding_label(&settings, READ_CLIPBOARD_BINDING),
         last_shortcut: binding_label(&settings, READ_LAST_BINDING),
@@ -737,17 +830,30 @@ pub fn handle_event(app: &AppHandle, id: &str) {
         sync_on_main_thread(app, true);
         return;
     }
-    if let Some(voice) = id.strip_prefix(VOICE_ID_PREFIX) {
-        if let Err(e) =
-            crate::shortcut::change_kokoro_voice_setting(app.clone(), Some(voice.to_string()))
-        {
+    if id == AUTO_LANGUAGE_ID {
+        if let Err(e) = language_settings::set_auto_detect(app, true) {
+            warn!("Failed to turn on auto-detect from the tray: {e}");
+        }
+        sync_on_main_thread(app, true);
+        return;
+    }
+    if let Some(code) = id.strip_prefix(LANGUAGE_ID_PREFIX) {
+        // One language reads everything from now on: auto-detect goes off.
+        if let Err(e) = language_settings::read_everything_in(app, code) {
+            warn!("Failed to change the language from the tray: {e}");
+        }
+        sync_on_main_thread(app, true);
+        return;
+    }
+    if let Some((code, voice)) = voice_from_id(id) {
+        if let Err(e) = language_settings::set_voice(app, code, voice) {
             warn!("Failed to change the voice from the tray: {e}");
         }
         sync_on_main_thread(app, true);
         return;
     }
-    if id == MORE_VOICES_ID {
-        crate::show_main_window(app);
+    if id == MORE_VOICES_ID || id == EDIT_LANGUAGES_ID {
+        crate::show_settings_section(app, LANGUAGES_PAGE);
         return;
     }
     match Row::from_id(id) {
@@ -766,7 +872,7 @@ pub fn handle_event(app: &AppHandle, id: &str) {
         }
         Some(Row::Settings) => crate::show_main_window(app),
         Some(Row::Quit) => app.exit(0),
-        Some(Row::Header | Row::Speed | Row::Voice) | None => {}
+        Some(Row::Header | Row::Speed | Row::Language | Row::Voice) | None => {}
     }
 }
 
@@ -793,8 +899,7 @@ mod tests {
             model_loaded: true,
             has_last_text: true,
             speed: 1.25,
-            voice: "af_heart".to_string(),
-            voices: voice_shortlist("af_heart", &[]),
+            language: language_of(&settings::get_default_settings(), None),
             read_shortcut: Some("Ctrl+Space".to_string()),
             clipboard_shortcut: None,
             last_shortcut: None,
@@ -803,6 +908,27 @@ mod tests {
             dark_menu: true,
             icon_height: 16,
         }
+    }
+
+    fn us() -> SystemLanguage {
+        SystemLanguage::from_locale(Some("en-US"))
+    }
+
+    /// What the Language and Voice rows show on a US English computer whose
+    /// model has Kokoro's standard voices.
+    fn language_of(settings: &AppSettings, last_auto: Option<&str>) -> LanguageState {
+        language_state(settings, last_auto, &us(), &languages::standard_voices())
+    }
+
+    /// Settings with these saved languages.
+    fn settings_with(codes: &[&str]) -> AppSettings {
+        let mut settings = settings::get_default_settings();
+        settings.languages = codes.iter().map(|code| SavedLanguage::new(code)).collect();
+        settings
+    }
+
+    fn language(code: &str) -> &'static Language {
+        Language::from_code(code).expect("language")
     }
 
     fn row(views: &[RowView], row: Row) -> &RowView {
@@ -827,6 +953,7 @@ mod tests {
                 "Pause",
                 "Stop",
                 "Speed",
+                "Language",
                 "Voice",
                 "Unload voice model",
                 "Settings...",
@@ -856,7 +983,9 @@ mod tests {
         assert_eq!(Row::Header.position(), 0);
         assert_eq!(Row::ReadSelection.position(), 2);
         assert_eq!(Row::Speed.position(), 8);
-        assert_eq!(Row::Quit.position(), 13);
+        assert_eq!(Row::Language.position(), 9);
+        assert_eq!(Row::Voice.position(), 10);
+        assert_eq!(Row::Quit.position(), 14);
     }
 
     #[test]
@@ -897,6 +1026,7 @@ mod tests {
                 Row::ReadClipboard,
                 Row::ReadLast,
                 Row::Speed,
+                Row::Language,
                 Row::Voice,
                 Row::Settings,
                 Row::Quit,
@@ -1096,20 +1226,20 @@ mod tests {
     }
 
     #[test]
-    fn the_voice_list_is_short_and_in_the_current_language() {
-        // Before the model has loaded: the recommended American voices.
-        let american = voice_shortlist("af_heart", &[]);
+    fn the_voice_list_is_short_and_in_the_language_in_use() {
+        let standard = languages::standard_voices();
+        let american = voice_shortlist(language("en-US"), "af_heart", &standard);
         assert_eq!(american.len(), MAX_VOICES);
         assert_eq!(american[0], "af_heart");
         assert!(american.iter().all(|voice| voice.starts_with('a')));
 
-        let british = voice_shortlist("bm_lewis", &[]);
+        let british = voice_shortlist(language("en-GB"), "bm_lewis", &standard);
         assert_eq!(british.len(), 8);
         assert!(british.iter().all(|voice| voice.starts_with('b')));
 
         // A language with few voices lists the ones it has.
         assert_eq!(
-            voice_shortlist("ef_dora", &[]),
+            voice_shortlist(language("es"), "ef_dora", &standard),
             ["ef_dora", "em_alex", "em_santa"]
         );
     }
@@ -1118,49 +1248,165 @@ mod tests {
     fn the_voice_list_only_offers_voices_the_model_has() {
         let known = strings(&["af_bella", "af_heart", "af_zoe", "am_puck", "bf_emma"]);
         assert_eq!(
-            voice_shortlist("af_heart", &known),
-            // Recommended ones first, then the model's other American voices.
+            voice_shortlist(language("en-US"), "af_heart", &known),
+            // The ones that read best first, then the model's other voices.
             ["af_heart", "af_bella", "am_puck", "af_zoe"]
         );
-        assert_eq!(voice_shortlist("bf_emma", &known), ["bf_emma"]);
+        assert_eq!(
+            voice_shortlist(language("en-GB"), "bf_emma", &known),
+            ["bf_emma"]
+        );
     }
 
     #[test]
-    fn the_current_voice_is_always_listed() {
-        let mut known = standard_voices();
+    fn the_voice_in_use_is_always_listed() {
+        let mut known = languages::standard_voices();
         known.extend(strings(&["af_sky", "af_nova"]));
         known.sort_unstable();
         // af_sky isn't one of the first eight American voices.
-        let list = voice_shortlist("af_sky", &known);
+        let list = voice_shortlist(language("en-US"), "af_sky", &known);
         assert_eq!(list.len(), MAX_VOICES);
         assert_eq!(list.last().map(String::as_str), Some("af_sky"));
         assert_eq!(list[0], "af_heart");
-
-        // A voice the menu knows nothing about is still offered.
-        assert_eq!(voice_shortlist("custom", &known), ["custom"]);
     }
 
     #[test]
-    fn the_standard_voices_resolve_like_a_loaded_model() {
-        let mut settings = settings::get_default_settings();
-        settings.selected_language = "en-GB".to_string();
-        assert_eq!(current_voice(&settings, &[]), "bm_lewis");
-        settings.selected_kokoro_voice = Some("af_bella".to_string());
-        assert_eq!(current_voice(&settings, &[]), "af_bella");
-        // Once the model has loaded, its own voices decide.
-        let known = strings(&["af_heart", "af_sarah"]);
-        assert_eq!(current_voice(&settings, &known), "af_heart");
-    }
-
-    #[test]
-    fn standard_voices_are_unique_and_grouped_by_language() {
-        let voices = standard_voices();
-        let mut unique = voices.clone();
-        unique.dedup();
-        assert_eq!(voices, unique);
-        for (letter, group) in STANDARD_VOICES {
-            assert!(group.len() <= MAX_VOICES);
-            assert!(group.iter().all(|voice| voice.starts_with(letter)));
+    fn voice_ids_name_the_saved_language_the_voice_is_for() {
+        assert_eq!(voice_id("system", "af_heart"), "voice:system:af_heart");
+        assert_eq!(
+            voice_from_id("voice:system:af_heart"),
+            Some(("system", "af_heart"))
+        );
+        assert_eq!(
+            voice_from_id(&voice_id("pt-BR", "pf_dora")),
+            Some(("pt-BR", "pf_dora"))
+        );
+        assert_eq!(voice_from_id("voice:af_heart"), None);
+        assert_eq!(voice_from_id("language:es"), None);
+        assert_eq!(language_id("en-GB"), "language:en-GB");
+        // No saved language's row can be taken for another item.
+        for id in [AUTO_LANGUAGE_ID, EDIT_LANGUAGES_ID, MORE_VOICES_ID] {
+            assert!(!id.starts_with(LANGUAGE_ID_PREFIX), "{id}");
+            assert_eq!(voice_from_id(id), None, "{id}");
+            assert_eq!(Row::from_id(id), None, "{id}");
         }
+    }
+
+    #[test]
+    fn a_new_install_shows_auto_and_the_system_language() {
+        let language = language_of(&settings::get_default_settings(), None);
+        assert!(language.auto_detect);
+        // Nothing has been read yet.
+        assert_eq!(language.detected, None);
+        assert_eq!(
+            language.saved,
+            [("system".to_string(), "Use System Language".to_string())]
+        );
+        assert_eq!(language.in_use, "system");
+        assert_eq!(language.voice, "af_heart");
+
+        let views = row_views(&state(ReadingPhase::Idle));
+        assert_eq!(row(&views, Row::Language).hint.as_deref(), Some("Auto"));
+        assert_eq!(row(&views, Row::Language).icon, MenuIcon::Languages);
+        assert_eq!(row(&views, Row::Voice).hint.as_deref(), Some("Heart"));
+    }
+
+    #[test]
+    fn the_language_submenu_lists_the_saved_languages_in_order() {
+        let settings = settings_with(&["es", "system", "en-GB", "ja"]);
+        let names: Vec<String> = language_of(&settings, None)
+            .saved
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+        assert_eq!(
+            names,
+            ["Spanish", "Use System Language", "English (UK)", "Japanese"]
+        );
+    }
+
+    #[test]
+    fn auto_says_what_it_last_detected() {
+        let settings = settings_with(&["system", "en-GB", "es", "ja"]);
+        let spanish = language_of(&settings, Some("es"));
+        assert_eq!(spanish.detected.as_deref(), Some("Spanish"));
+        // US and UK English can't be told apart: both are "English".
+        let english = language_of(&settings, Some("system"));
+        assert_eq!(english.detected.as_deref(), Some("English"));
+        let british = language_of(&settings, Some("en-GB"));
+        assert_eq!(british.detected.as_deref(), Some("English"));
+        // A language that was removed since says nothing.
+        assert_eq!(language_of(&settings, Some("fr")).detected, None);
+
+        assert_eq!(auto_label(None, true), "Auto");
+        assert_eq!(auto_label(Some("English"), true), "Auto\tdetects English");
+        assert_eq!(auto_label(Some("English"), false), "Auto (detects English)");
+    }
+
+    #[test]
+    fn the_voice_submenu_follows_the_language_in_use() {
+        let mut settings = settings_with(&["system", "es", "ja"]);
+        settings.languages[1].voice = Some("em_alex".to_string());
+
+        // Auto-detect on: the language of the last text, the first until then.
+        assert_eq!(language_of(&settings, None).in_use, "system");
+        let spanish = language_of(&settings, Some("es"));
+        assert_eq!(spanish.in_use, "es");
+        assert_eq!(spanish.voice, "em_alex");
+        assert_eq!(spanish.voices, ["ef_dora", "em_alex", "em_santa"]);
+        let japanese = language_of(&settings, Some("ja"));
+        assert_eq!(japanese.voice, "jf_alpha");
+        assert!(japanese.voices.iter().all(|voice| voice.starts_with('j')));
+
+        let mut state = state(ReadingPhase::Idle);
+        state.language = spanish;
+        let views = row_views(&state);
+        assert_eq!(row(&views, Row::Language).hint.as_deref(), Some("Auto"));
+        assert_eq!(row(&views, Row::Voice).hint.as_deref(), Some("Alex"));
+    }
+
+    #[test]
+    fn with_auto_detect_off_the_chosen_language_is_in_use() {
+        let mut settings = settings_with(&["system", "es", "ja"]);
+        settings.auto_detect_language = false;
+
+        // The first saved language, until the menu chooses another.
+        let first = language_of(&settings, Some("es"));
+        assert!(!first.auto_detect);
+        assert_eq!(first.in_use, "system");
+        assert_eq!(first.name, "English (US)");
+        // Auto says nothing while it is off.
+        assert_eq!(first.detected, None);
+
+        settings.chosen_language = Some("ja".to_string());
+        let japanese = language_of(&settings, Some("es"));
+        assert_eq!(japanese.in_use, "ja");
+        assert_eq!(japanese.name, "Japanese");
+        assert_eq!(japanese.voice, "jf_alpha");
+
+        let mut state = state(ReadingPhase::Idle);
+        state.language = japanese;
+        let views = row_views(&state);
+        assert_eq!(row(&views, Row::Language).hint.as_deref(), Some("Japanese"));
+        assert_eq!(row(&views, Row::Voice).hint.as_deref(), Some("Alpha"));
+
+        // The chosen language was removed: the first one reads.
+        settings.chosen_language = Some("fr".to_string());
+        assert_eq!(language_of(&settings, None).in_use, "system");
+    }
+
+    #[test]
+    fn the_system_language_shows_the_language_it_stands_for() {
+        let mut settings = settings::get_default_settings();
+        settings.auto_detect_language = false;
+        let british = SystemLanguage::from_locale(Some("en-GB"));
+        let state = language_state(&settings, None, &british, &languages::standard_voices());
+        assert_eq!(state.name, "English (UK)");
+        assert_eq!(state.voice, "bm_lewis");
+        // Polish has no Kokoro voice, so English reads.
+        let polish = SystemLanguage::from_locale(Some("pl-PL"));
+        let state = language_state(&settings, None, &polish, &languages::standard_voices());
+        assert_eq!(state.name, "English (US)");
+        assert_eq!(state.voice, "af_heart");
     }
 }

@@ -8,7 +8,6 @@ import { StartHidden } from "../StartHidden";
 import { AutostartToggle } from "../AutostartToggle";
 import { ModelUnloadTimeoutSetting } from "../ModelUnloadTimeout";
 import { LogLevelSelector } from "../debug";
-import { ModelSettingsCard } from "./ModelSettingsCard";
 
 export const GeneralSettings: React.FC = () => {
   const { t } = useTranslation();
@@ -18,8 +17,6 @@ export const GeneralSettings: React.FC = () => {
         <TtsSpeed />
         <ShowOverlay />
       </SettingsGroup>
-      {/* Language and voice stay here until the Languages page takes them. */}
-      <ModelSettingsCard />
       <SettingsGroup title={t("settings.sound.title")}>
         <OutputDeviceSelector />
       </SettingsGroup>
