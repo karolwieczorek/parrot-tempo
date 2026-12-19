@@ -11,6 +11,10 @@ A fork of [Parrot](https://github.com/rishiskhare/parrot).
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
+
+https://github.com/user-attachments/assets/50e6eefc-9d9e-4d30-981e-a371d2809f33
+
+
 [Releases](https://github.com/karolwieczorek/parrot-tempo/releases) · [Build from source](#build-from-source)
 
 </div>
