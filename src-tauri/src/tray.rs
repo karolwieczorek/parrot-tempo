@@ -51,8 +51,10 @@ pub enum TrayIconKind {
     Parrot,
     /// A play button: another app has a selection, a click reads it.
     Play,
-    /// A pause button: Parrot is reading.
+    /// A pause button: Parrot is reading (or preparing to).
     Pause,
+    /// A resume button (a bar, then a triangle): reading is paused.
+    Resume,
 }
 
 /// What a left click on the tray icon does.
@@ -102,7 +104,7 @@ pub fn tray_view(
             left_click: LeftClick::Read,
         };
     }
-    let (tooltip, left_click) = match phase {
+    let (tooltip, left_click, icon) = match phase {
         ReadingPhase::Idle => {
             return TrayView {
                 icon: TrayIconKind::Parrot,
@@ -111,12 +113,16 @@ pub fn tray_view(
             }
         }
         // Nothing plays yet, so there's nothing to pause: a click cancels.
-        ReadingPhase::Preparing => ("Stop reading", LeftClick::Stop),
-        ReadingPhase::Speaking => ("Pause reading", LeftClick::TogglePause),
-        ReadingPhase::Paused => ("Resume reading", LeftClick::TogglePause),
+        ReadingPhase::Preparing => ("Stop reading", LeftClick::Stop, TrayIconKind::Pause),
+        ReadingPhase::Speaking => ("Pause reading", LeftClick::TogglePause, TrayIconKind::Pause),
+        ReadingPhase::Paused => (
+            "Resume reading",
+            LeftClick::TogglePause,
+            TrayIconKind::Resume,
+        ),
     };
     TrayView {
-        icon: TrayIconKind::Pause,
+        icon,
         tooltip: tooltip.to_string(),
         left_click,
     }
@@ -141,15 +147,19 @@ fn selection_line(selection: &SelectionSummary) -> String {
     }
 }
 
-/// The icon file for `kind`. The parrot follows the theme; the play and
-/// pause buttons come in 16 and 32 px, `large` picks 32.
-pub fn icon_path_for(kind: TrayIconKind, theme: AppTheme, large: bool) -> &'static str {
+/// The icon file for `kind` where the selection watcher draws the tray
+/// (Windows). Every icon comes in 16 and 32 px, `large` picks 32. The idle
+/// icon is the overlay's pixel parrot in color, the same for both themes.
+pub fn icon_path_for(kind: TrayIconKind, large: bool) -> &'static str {
     match (kind, large) {
-        (TrayIconKind::Parrot, _) => get_icon_path(theme),
+        (TrayIconKind::Parrot, false) => "resources/tray_idle_16.png",
+        (TrayIconKind::Parrot, true) => "resources/tray_idle_32.png",
         (TrayIconKind::Play, false) => "resources/tray_play_16.png",
         (TrayIconKind::Play, true) => "resources/tray_play_32.png",
         (TrayIconKind::Pause, false) => "resources/tray_pause_16.png",
         (TrayIconKind::Pause, true) => "resources/tray_pause_32.png",
+        (TrayIconKind::Resume, false) => "resources/tray_resume_16.png",
+        (TrayIconKind::Resume, true) => "resources/tray_resume_32.png",
     }
 }
 
@@ -166,8 +176,8 @@ pub fn sync_selection_watching(app: &AppHandle) {
 }
 
 pub fn change_tray_icon(app: &AppHandle) {
-    // On Windows the selection watcher owns the icon and redraws it for the
-    // new theme.
+    // On Windows the selection watcher owns the icon (the same for both
+    // themes), so only the menu needs refreshing.
     #[cfg(windows)]
     if let Some(watcher) = app.try_state::<crate::selection_watcher::SelectionWatcher>() {
         watcher.redraw();
@@ -327,8 +337,8 @@ mod tests {
         assert_eq!(view.tooltip, "Pause reading");
         assert_eq!(view.left_click, LeftClick::TogglePause);
 
-        let paused = tray_view(ReadingPhase::Paused, None, Some(1));
-        assert_eq!(paused.icon, TrayIconKind::Pause);
+        let paused = tray_view(ReadingPhase::Paused, Some(edge(1)), Some(1));
+        assert_eq!(paused.icon, TrayIconKind::Resume);
         assert_eq!(paused.tooltip, "Resume reading");
         assert_eq!(paused.left_click, LeftClick::TogglePause);
     }
@@ -386,12 +396,15 @@ mod tests {
             TrayIconKind::Parrot,
             TrayIconKind::Play,
             TrayIconKind::Pause,
+            TrayIconKind::Resume,
         ] {
-            for large in [false, true] {
-                for theme in [AppTheme::Dark, AppTheme::Light] {
-                    let path = root.join(icon_path_for(kind, theme, large));
-                    assert!(path.is_file(), "{}", path.display());
-                }
+            for (large, size) in [(false, 16), (true, 32)] {
+                let path = root.join(icon_path_for(kind, large));
+                let bytes = std::fs::read(&path).expect("icon file");
+                // PNG width and height, big-endian, after the IHDR tag.
+                let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+                let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+                assert_eq!((width, height), (size, size), "{}", path.display());
             }
         }
     }

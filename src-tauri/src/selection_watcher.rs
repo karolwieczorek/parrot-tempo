@@ -345,7 +345,7 @@ impl Watcher {
             .ok()
             .flatten()
             .is_some_and(|monitor| monitor.scale_factor() > 1.0);
-        let path = tray::icon_path_for(kind, tray::get_current_theme(&self.app), large);
+        let path = tray::icon_path_for(kind, large);
         let resolved = self
             .app
             .path()
