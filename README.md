@@ -1,24 +1,34 @@
 <div align="center">
 
-<img src="parrot.webp" alt="Parrot" width="120" />
+<img src="parrot.webp" alt="Parrot Tempo logo" width="120" />
 
-# Parrot
+# Parrot Tempo
 
-**Select text in any app, press a shortcut, and hear it read aloud. Free, offline, and private.**
+**Free, private, offline text-to-speech for listening faster on Windows.**
 
-![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
+A fork of [Parrot](https://github.com/rishiskhare/parrot).
+
+![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-blue)
-![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/rishiskhare/parrot/total)
 
-[Download](https://tryparrot.vercel.app/) · [Hear a sample](https://drive.google.com/file/d/10nEemc1hR_0yckWwOrvKcle3hOjsCx5n/view?usp=sharing)
+[Releases](https://github.com/karolwieczorek/parrot-tempo/releases) · [Build from source](#build-from-source)
 
 </div>
+
+## What's different from Parrot
+
+Parrot Tempo is in early development and works like Parrot for now. Planned:
+
+- Change speed instantly from 0.5x to 3x without the chipmunk effect
+- A mini-player above the tray: play/pause, previous/next sentence, seekable progress, voice picker
+- Left-click the tray icon to read the selected text, click again to pause
+- Optional GPU acceleration (DirectML), with CPU fallback
 
 ## How it works
 
 1. Select text in any app.
 2. Press `Option+Space` on macOS or `Ctrl+Space` on Windows and Linux.
-3. Parrot reads it aloud. Press the shortcut again to stop.
+3. Parrot Tempo reads it aloud. Press the shortcut again to stop.
 
 You can change the shortcut, or turn on a pause/resume shortcut (`Option+P` on macOS, `Alt+P` on Windows), in **Settings → General**.
 
@@ -26,24 +36,36 @@ Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexg
 
 ## Install
 
-Download Parrot from the [Parrot website](https://tryparrot.vercel.app/). On first launch, it downloads the speech model once. After that, it works offline.
+Parrot Tempo is in early development. There are no published installers yet. Check the [Parrot Tempo releases page](https://github.com/karolwieczorek/parrot-tempo/releases) for future builds, or run the app from source using the instructions below.
 
-### macOS
+### Build from source
 
-Requires macOS 13.4 or later on Apple Silicon. Parrot asks for Accessibility permission, which it needs to copy the text you select.
+Install [Rust](https://rustup.rs/), [Bun](https://bun.sh/) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform. On Linux, see the [additional dependencies](CONTRIBUTING.md#prerequisites).
+
+```sh
+git clone https://github.com/karolwieczorek/parrot-tempo.git
+cd parrot-tempo
+bun install
+bun run tauri dev
+```
+
+On first launch, the app downloads the speech model once. After that, it works offline.
+
+## Platform notes
 
 ### Windows
 
-The installer isn't code-signed yet, so Windows may stop it from running:
+Parrot Tempo is developed and tested on Windows 11. To build from source you need the [Windows Tauri prerequisites](https://tauri.app/start/prerequisites/#windows): Visual Studio Build Tools with the "Desktop development with C++" workload, and WebView2, which Windows 11 already includes.
 
-- **"Windows protected your PC":** click **More info**, then **Run anyway**.
-- **Smart App Control is on** (Windows Security → App & browser control): Windows blocks the installer with no way to run it. Parrot can't be installed on that PC until the installer is signed.
+### macOS and Linux
 
-### Linux
+The app still builds for macOS and Linux, as inherited from Parrot, but these platforms are not tested in this fork, and the planned features above are Windows-only for now.
 
-Requires glibc 2.38 or later (for example, Ubuntu 24.04 or Fedora 39 and later).
+macOS requires macOS 13.4 or later on Apple Silicon. The app asks for Accessibility permission, which it needs to copy the text you select.
 
-On Wayland, set up the shortcut in your desktop environment: bind a key to run this command, which starts or stops speaking.
+Linux requires glibc 2.38 or later (for example, Ubuntu 24.04 or Fedora 39 and later).
+
+On Wayland, bind a key in your desktop environment to run the command below. It starts or stops speaking. The process is still named `parrot`; this will change if the app is renamed.
 
 ```sh
 pkill -USR2 -n parrot
@@ -69,7 +91,7 @@ pkill -USR2 -n parrot
 
 ## Languages and voices
 
-Parrot speaks English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, and Mandarin Chinese, with 54 voices. It picks a voice for your system language automatically, or choose a language or voice in **Settings → General**.
+Parrot Tempo currently supports English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, and Mandarin Chinese, with 54 voices. It picks a voice for your system language automatically. You can also choose a language or voice in **Settings → General**.
 
 <details>
 <summary>All voices</summary>
@@ -90,8 +112,10 @@ Parrot speaks English (US and UK), Spanish, French, Hindi, Italian, Japanese, Br
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [Open an issue](https://github.com/rishiskhare/parrot/issues), or see [CONTRIBUTING.md](CONTRIBUTING.md) to build Parrot from source.
+Contributions are welcome via [pull requests](https://github.com/karolwieczorek/parrot-tempo/pulls). See [Build from source](#build-from-source) to get started.
 
 ## Credits and license
 
-Parrot is a fork of [Handy](https://github.com/cjpais/Handy) by [CJ Pais](https://github.com/cjpais) (© 2025 CJ Pais). Speech synthesis uses [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M). Parrot and Handy are both released under the [MIT License](LICENSE).
+Parrot Tempo is a fork of [Parrot](https://github.com/rishiskhare/parrot) by [Rishi Khare](https://github.com/rishiskhare) (© 2026 Rishi Khare). Parrot is itself a fork of [Handy](https://github.com/cjpais/Handy) by [CJ Pais](https://github.com/cjpais) (© 2025 CJ Pais).
+
+Speech synthesis uses [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M). Parrot Tempo, Parrot and Handy are distributed under the [MIT License](LICENSE).
