@@ -5,7 +5,11 @@
 
 
 export const commands = {
-async changeBinding(id: string, binding: string) : Promise<Result<BindingResponse, string>> {
+/**
+ * Gives an action new keys. Refused when another action has them or the
+ * system won't give them; the old keys stay then.
+ */
+async changeBinding(id: string, binding: string) : Promise<Result<ShortcutBinding, ShortcutError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_binding", { id, binding }) };
 } catch (e) {
@@ -13,9 +17,23 @@ async changeBinding(id: string, binding: string) : Promise<Result<BindingRespons
     else return { status: "error", error: e  as any };
 }
 },
-async resetBinding(id: string) : Promise<Result<BindingResponse, string>> {
+/**
+ * Gives an action its default keys back.
+ */
+async resetBinding(id: string) : Promise<Result<ShortcutBinding, ShortcutError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("reset_binding", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Switches an action's shortcut on or off. It keeps its keys.
+ */
+async setBindingEnabled(id: string, enabled: boolean) : Promise<Result<ShortcutBinding, ShortcutError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_binding_enabled", { id, enabled }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -70,27 +88,17 @@ async changeModelUnloadTimeoutSetting(timeout: string) : Promise<Result<null, st
 }
 },
 /**
- * Temporarily unregister a binding while the user is editing it in the UI.
- * This avoids firing the action while keys are being recorded.
+ * Releases every shortcut while the user records keys in settings, so the
+ * window sees the keys and no action fires.
  */
-async suspendBinding(id: string) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("suspend_binding", { id }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async suspendShortcuts() : Promise<void> {
+    await TAURI_INVOKE("suspend_shortcuts");
 },
 /**
- * Re-register the binding after the user has finished editing.
+ * Registers the shortcuts again once recording is over.
  */
-async resumeBinding(id: string) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("resume_binding", { id }) };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
+async resumeShortcuts() : Promise<void> {
+    await TAURI_INVOKE("resume_shortcuts");
 },
 async changeTtsSpeedSetting(speed: number) : Promise<Result<null, string>> {
     try {
@@ -183,6 +191,7 @@ async initializeEnigo() : Promise<Result<null, string>> {
  * Initialize keyboard shortcuts.
  * On macOS, this should be called after accessibility permissions are granted.
  * This is idempotent - calling it multiple times is safe.
+ * `async` keeps it off the main thread, which registering shortcuts needs free.
  */
 async initializeShortcuts() : Promise<Result<null, string>> {
     try {
@@ -404,7 +413,6 @@ export type AppSettings = { bindings: Partial<{ [key in string]: ShortcutBinding
  */
 history_enabled?: boolean; tts_speed?: number }
 export type AudioDevice = { index: string; name: string; is_default: boolean }
-export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
 export type EngineType = "Kokoro"
 export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; text: string }
 export type HistoryRetentionPeriod = "never" | "preserve_limit" | "days3" | "weeks2" | "months3"
@@ -445,7 +453,40 @@ filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boole
 components: ModelComponent[] }
 export type ModelUnloadTimeout = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1" | "sec_5"
 export type OverlayPosition = "none" | "bottom"
-export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
+export type ShortcutBinding = { id: string; name: string; description: string; 
+/**
+ * The keys Reset gives back. Empty when the action has no default keys.
+ */
+default_binding: string; 
+/**
+ * The keys, such as "ctrl+space". Empty when none are set.
+ */
+current_binding: string; 
+/**
+ * Off: the shortcut keeps its keys but does nothing.
+ */
+enabled?: boolean }
+/**
+ * Why a shortcut wasn't changed. Nothing is saved when one is returned.
+ */
+export type ShortcutError = 
+/**
+ * Another action of this app already has these keys.
+ */
+{ kind: "used_by_action"; action: string } | 
+/**
+ * The system or another app holds these keys.
+ */
+{ kind: "unavailable" } | 
+/**
+ * These keys can't be a global shortcut. It takes exactly one key, with
+ * or without modifiers.
+ */
+{ kind: "invalid" } | 
+/**
+ * The action has no keys, so there is nothing to switch on.
+ */
+{ kind: "not_set" } | { kind: "unknown_action" }
 
 /** tauri-specta globals **/
 

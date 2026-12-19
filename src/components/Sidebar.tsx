@@ -99,7 +99,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { t } = useTranslation();
   const { getSetting } = useSettings();
   const osType = useOsType();
-  const speakBinding = getSetting("bindings")?.speak?.current_binding;
+  // The keys to press, when the Read selection shortcut is on.
+  const speak = getSetting("bindings")?.speak;
+  const speakBinding =
+    speak && speak.enabled !== false ? speak.current_binding.trim() : "";
 
   const availableSections = Object.entries(SECTIONS_CONFIG).map(
     ([id, config]) => ({ id: id as SidebarSection, ...config }),
@@ -135,7 +138,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
       </div>
-      {speakBinding && speakBinding !== "disabled" && (
+      {speak && (
         <div className="mt-auto w-full border-t border-mid-gray/20 pt-3 pb-3">
           <div className="px-1.5">
             <div className="flex items-center gap-1.5 mb-1.5">
@@ -146,18 +149,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div className="text-sm text-text/90 leading-5 space-y-0.5">
               <p>{t("settings.howToUseStep1")}</p>
-              <p>
-                <Trans
-                  i18nKey="settings.howToUseStep2"
-                  components={{
-                    shortcut: (
-                      <kbd className="inline-block whitespace-nowrap px-1.5 py-0.5 text-xs font-medium bg-mid-gray/15 border border-mid-gray/25 rounded shadow-[0_1px_0_0] shadow-mid-gray/20">
-                        {formatCompactShortcut(speakBinding, osType)}
-                      </kbd>
-                    ),
-                  }}
-                />
-              </p>
+              {speakBinding ? (
+                <p>
+                  <Trans
+                    i18nKey="settings.howToUseStep2"
+                    components={{
+                      shortcut: (
+                        <kbd className="inline-block whitespace-nowrap px-1.5 py-0.5 text-xs font-medium bg-mid-gray/15 border border-mid-gray/25 rounded shadow-[0_1px_0_0] shadow-mid-gray/20">
+                          {formatCompactShortcut(speakBinding, osType)}
+                        </kbd>
+                      ),
+                    }}
+                  />
+                </p>
+              ) : (
+                <p>{t("settings.howToUseStep2Tray")}</p>
+              )}
             </div>
           </div>
         </div>

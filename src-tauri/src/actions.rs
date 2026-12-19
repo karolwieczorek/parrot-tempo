@@ -1,6 +1,6 @@
 use crate::managers::tts::TTSManager;
 use crate::overlay::show_processing_overlay;
-use log::debug;
+use log::{debug, warn};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -260,6 +260,31 @@ pub fn speak_text(app: &AppHandle, text: &str, source: Option<String>) {
     show_processing_overlay(app, source);
     debug!("Speaking {} chars from the tray", text.len());
     speech.speak(text.to_string(), request_id);
+}
+
+/// Stops the reading, if there is one.
+pub fn stop_reading(app: &AppHandle) {
+    if let Some(speech) = app.try_state::<Arc<TTSManager>>() {
+        speech.stop();
+    }
+}
+
+/// Reads the text on the clipboard.
+pub fn read_clipboard(app: &AppHandle) {
+    let text = app.clipboard().read_text().unwrap_or_default();
+    if text.trim().is_empty() {
+        let _ = app.emit("tts-error", "The clipboard has no text to read.");
+        return;
+    }
+    speak_text(app, &text, Some("Clipboard".to_string()));
+}
+
+/// Reads the text that was read last once more.
+pub fn read_last_text(app: &AppHandle) {
+    match app.state::<Arc<TTSManager>>().last_text() {
+        Some(text) => speak_text(app, &text, None),
+        None => warn!("There is no last text to read again."),
+    }
 }
 
 #[cfg(test)]

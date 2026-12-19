@@ -19,6 +19,7 @@ interface UseSettingsReturn {
 
   // Binding-specific actions
   updateBinding: (id: string, binding: string) => Promise<void>;
+  setBindingEnabled: (id: string, enabled: boolean) => Promise<void>;
   resetBinding: (id: string) => Promise<void>;
 
   // Convenience getters
@@ -45,6 +46,7 @@ export const useSettings = (): UseSettingsReturn => {
     resetSetting: store.resetSetting,
     refreshOutputDevices: store.refreshOutputDevices,
     updateBinding: store.updateBinding,
+    setBindingEnabled: store.setBindingEnabled,
     resetBinding: store.resetBinding,
     getSetting: store.getSetting,
   };

@@ -1,6 +1,5 @@
 use crate::managers::tts::TTSManager;
 use crate::overlay::hide_speaking_overlay;
-use crate::shortcut;
 use crate::tray::change_tray_icon;
 use log::info;
 use std::sync::Arc;
@@ -11,10 +10,8 @@ use tauri::{AppHandle, Manager};
 pub fn cancel_current_operation(app: &AppHandle) {
     info!("Initiating operation cancellation...");
 
-    // Unregister dynamically-managed shortcuts
-    shortcut::unregister_play_pause_shortcut(app);
-
-    // Stop any active TTS playback and maybe unload the model
+    // Stop any active TTS playback and maybe unload the model. Stopping also
+    // releases the shortcuts that only work while reading.
     if let Some(speech_manager) = app.try_state::<Arc<TTSManager>>() {
         speech_manager.stop();
         speech_manager.maybe_unload_immediately("cancellation");

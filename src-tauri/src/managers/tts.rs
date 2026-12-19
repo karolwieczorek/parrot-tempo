@@ -193,6 +193,8 @@ impl TTSManager {
         let request_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.active_request.store(request_id, Ordering::SeqCst);
         self.set_lifecycle_state(TtsLifecycleState::Processing);
+        // The Stop shortcut works from here on.
+        crate::shortcut::reading_changed(&self.app_handle);
         Some(request_id)
     }
 
@@ -603,7 +605,7 @@ impl TTSManager {
             crate::tray_menu::refresh(&app_handle);
             let first_caption = current_caption(&timeline.lock());
             show_speaking_overlay(&app_handle, Some(first_caption.clone()));
-            crate::shortcut::register_play_pause_shortcut(&app_handle);
+            crate::shortcut::reading_changed(&app_handle);
             shared_sink.play();
             info!(
                 "TTS playback started in {}ms",
@@ -1127,11 +1129,11 @@ fn set_idle_and_cleanup_for_request(
     true
 }
 
-/// Hides the overlay, releases the play/pause shortcut and updates the tray
-/// menu, however speech ends.
+/// Hides the overlay, releases the play/pause and Stop shortcuts and updates
+/// the tray menu, however speech ends.
 fn end_speech_ui(app_handle: &AppHandle) {
     hide_speaking_overlay(app_handle);
-    crate::shortcut::unregister_play_pause_shortcut(app_handle);
+    crate::shortcut::reading_changed(app_handle);
     crate::tray_menu::refresh(app_handle);
 }
 

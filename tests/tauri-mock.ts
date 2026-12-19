@@ -1,22 +1,24 @@
 import type { Page } from "@playwright/test";
 
+const binding = (id: string, name: string, keys: string, enabled: boolean) => ({
+  id,
+  name,
+  description: "",
+  default_binding: keys,
+  current_binding: keys,
+  enabled,
+});
+
+// A new install: Read selection is on, play/pause has keys but is off, the
+// other actions have no keys.
 export const defaultSettings = {
   autostart_enabled: false,
   bindings: {
-    play_pause: {
-      current_binding: "disabled",
-      default_binding: "alt+p",
-      description: "Pause or resume speech playback.",
-      id: "play_pause",
-      name: "Play/Pause Shortcut",
-    },
-    speak: {
-      current_binding: "ctrl+space",
-      default_binding: "ctrl+space",
-      description: "Read the selected text aloud. Press again to stop.",
-      id: "speak",
-      name: "Read Aloud Shortcut",
-    },
+    speak: binding("speak", "Read selection", "ctrl+space", true),
+    play_pause: binding("play_pause", "Play / pause", "alt+p", false),
+    stop: binding("stop", "Stop", "", false),
+    read_clipboard: binding("read_clipboard", "Read clipboard", "", false),
+    read_last: binding("read_last", "Read last text again", "", false),
   },
   history_enabled: true,
   history_limit: 3,

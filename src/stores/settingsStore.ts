@@ -4,8 +4,18 @@ import type {
   AppSettings as Settings,
   AudioDevice,
   LogLevel,
+  Result,
+  ShortcutBinding,
+  ShortcutError,
 } from "@/bindings";
 import { commands } from "@/bindings";
+
+/** A shortcut change the backend refused. Nothing was saved. */
+export class ShortcutChangeError extends Error {
+  constructor(public readonly reason: ShortcutError) {
+    super(`Shortcut change refused: ${reason.kind}`);
+  }
+}
 
 interface SettingsStore {
   settings: Settings | null;
@@ -24,7 +34,9 @@ interface SettingsStore {
   resetSetting: (key: keyof Settings) => Promise<void>;
   refreshSettings: () => Promise<void>;
   refreshOutputDevices: () => Promise<void>;
+  // Each throws a ShortcutChangeError when the backend refuses.
   updateBinding: (id: string, binding: string) => Promise<void>;
+  setBindingEnabled: (id: string, enabled: boolean) => Promise<void>;
   resetBinding: (id: string) => Promise<void>;
   getSetting: <K extends keyof Settings>(key: K) => Settings[K] | undefined;
   isUpdatingKey: (key: string) => boolean;
@@ -76,6 +88,35 @@ const settingUpdaters: {
   },
   log_level: (value) => commands.setLogLevel(value as LogLevel),
   tts_speed: (value) => commands.changeTtsSpeedSetting(value as number),
+};
+
+/**
+ * Runs a shortcut command and puts the binding it returns in the store.
+ * Throws a ShortcutChangeError, and leaves the store alone, when refused.
+ */
+const applyBindingChange = async (
+  id: string,
+  run: () => Promise<Result<ShortcutBinding, ShortcutError>>,
+) => {
+  const { setUpdating } = useSettingsStore.getState();
+  const updateKey = `binding_${id}`;
+  setUpdating(updateKey, true);
+  try {
+    const result = await run();
+    if (result.status === "error") {
+      throw new ShortcutChangeError(result.error);
+    }
+    useSettingsStore.setState((state) => ({
+      settings: state.settings
+        ? {
+            ...state.settings,
+            bindings: { ...state.settings.bindings, [id]: result.data },
+          }
+        : null,
+    }));
+  } finally {
+    setUpdating(updateKey, false);
+  }
 };
 
 export const useSettingsStore = create<SettingsStore>()(
@@ -181,86 +222,17 @@ export const useSettingsStore = create<SettingsStore>()(
       }
     },
 
-    // Update a specific binding
-    updateBinding: async (id, binding) => {
-      const { settings, setUpdating } = get();
-      const updateKey = `binding_${id}`;
-      const originalBinding = settings?.bindings?.[id]?.current_binding;
+    // Gives an action new keys
+    updateBinding: (id, binding) =>
+      applyBindingChange(id, () => commands.changeBinding(id, binding)),
 
-      setUpdating(updateKey, true);
+    // Switches an action's shortcut on or off
+    setBindingEnabled: (id, enabled) =>
+      applyBindingChange(id, () => commands.setBindingEnabled(id, enabled)),
 
-      try {
-        // Optimistic update
-        set((state) => ({
-          settings: state.settings
-            ? {
-                ...state.settings,
-                bindings: {
-                  ...state.settings.bindings,
-                  [id]: {
-                    ...state.settings.bindings[id]!,
-                    current_binding: binding,
-                  },
-                },
-              }
-            : null,
-        }));
-
-        const result = await commands.changeBinding(id, binding);
-
-        // Check if the command executed successfully
-        if (result.status === "error") {
-          throw new Error(result.error);
-        }
-
-        // Check if the binding change was successful
-        if (!result.data.success) {
-          throw new Error(result.data.error || "Failed to update binding");
-        }
-      } catch (error) {
-        console.error(`Failed to update binding ${id}:`, error);
-
-        // Rollback on error
-        if (originalBinding && get().settings) {
-          set((state) => ({
-            settings: state.settings
-              ? {
-                  ...state.settings,
-                  bindings: {
-                    ...state.settings.bindings,
-                    [id]: {
-                      ...state.settings.bindings[id]!,
-                      current_binding: originalBinding,
-                    },
-                  },
-                }
-              : null,
-          }));
-        }
-
-        // Re-throw to let the caller know it failed
-        throw error;
-      } finally {
-        setUpdating(updateKey, false);
-      }
-    },
-
-    // Reset a specific binding
-    resetBinding: async (id) => {
-      const { setUpdating, refreshSettings } = get();
-      const updateKey = `binding_${id}`;
-
-      setUpdating(updateKey, true);
-
-      try {
-        await commands.resetBinding(id);
-        await refreshSettings();
-      } catch (error) {
-        console.error(`Failed to reset binding ${id}:`, error);
-      } finally {
-        setUpdating(updateKey, false);
-      }
-    },
+    // Gives an action its default keys back
+    resetBinding: (id) =>
+      applyBindingChange(id, () => commands.resetBinding(id)),
 
     // Load default settings from Rust
     loadDefaultSettings: async () => {

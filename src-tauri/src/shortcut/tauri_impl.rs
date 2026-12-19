@@ -1,41 +1,17 @@
-//! Registers shortcuts with Tauri's global-shortcut plugin.
+//! Registers shortcuts with Tauri's global-shortcut plugin, and releases
+//! them, until what is registered matches what `wanted_shortcuts` asks for.
 
-use log::{error, warn};
-#[cfg(not(target_os = "linux"))]
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Mutex,
-};
-use tauri::AppHandle;
+use log::{debug, warn};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-#[cfg(not(target_os = "linux"))]
-use crate::settings::get_settings;
-use crate::settings::{self, ShortcutBinding};
+use crate::managers::tts::{ReadingPhase, TTSManager};
+use crate::settings;
 
 use super::handler::handle_shortcut_event;
-
-/// Initialize shortcuts using Tauri's global-shortcut plugin
-pub fn init_shortcuts(app: &AppHandle) {
-    let default_bindings = settings::get_default_settings().bindings;
-    let user_settings = settings::load_or_create_app_settings(app);
-
-    // Register all default shortcuts, applying user customizations
-    for (id, default_binding) in default_bindings {
-        if id == settings::PLAY_PAUSE_BINDING {
-            continue; // Skip dynamically-managed shortcuts
-        }
-        let binding = user_settings
-            .bindings
-            .get(&id)
-            .cloned()
-            .unwrap_or(default_binding);
-
-        if let Err(e) = register_shortcut(app, binding) {
-            error!("Failed to register shortcut {} during init: {}", id, e);
-        }
-    }
-}
+use super::wanted_shortcuts;
 
 /// Checks that Tauri's global-shortcut plugin can register `raw`: modifiers
 /// plus exactly one main key, which rules out modifier-only and fn shortcuts.
@@ -48,125 +24,214 @@ pub fn validate_shortcut(raw: &str) -> Result<(), String> {
         .map_err(|e| format!("Couldn't read shortcut '{raw}': {e}"))
 }
 
-/// Register a shortcut using Tauri's global-shortcut plugin
-pub fn register_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    let shortcut = match binding.current_binding.parse::<Shortcut>() {
-        Ok(s) => s,
-        Err(e) => {
-            let error_msg = format!(
-                "Failed to parse shortcut '{}': {}",
-                binding.current_binding, e
-            );
-            error!("register_tauri_shortcut parse error: {}", error_msg);
-            return Err(error_msg);
-        }
-    };
+/// The shortcuts this app holds, and what decides them besides the settings.
+pub struct Registry {
+    /// Nothing is registered before `init`: on macOS that needs a permission
+    /// the user gives during onboarding.
+    initialized: bool,
+    /// The settings window is recording keys.
+    recording: bool,
+    /// What is registered now, by action id.
+    registered: HashMap<String, Shortcut>,
+}
 
-    // Prevent duplicate registrations that would silently shadow one another
-    if app.global_shortcut().is_registered(shortcut) {
-        let error_msg = format!("Shortcut '{}' is already in use", binding.current_binding);
-        warn!("register_tauri_shortcut duplicate error: {}", error_msg);
-        return Err(error_msg);
+static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| {
+    Mutex::new(Registry {
+        initialized: false,
+        recording: false,
+        registered: HashMap::new(),
+    })
+});
+
+/// Locks the registry. The plugin registers on the main thread, and whoever
+/// holds this lock waits for it there. So the main thread must never wait
+/// for the lock: take it on background threads and in `async` commands only.
+pub fn lock() -> MutexGuard<'static, Registry> {
+    REGISTRY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Registry {
+    /// Whether the system gives this app `shortcut`: it is registered and
+    /// released again to find out. Another app holding the keys says no.
+    pub fn is_available(&self, app: &AppHandle, shortcut: &Shortcut) -> bool {
+        if self.registered.values().any(|held| held == shortcut) {
+            return true;
+        }
+        let shortcuts = app.global_shortcut();
+        match shortcuts.register(*shortcut) {
+            Ok(()) => {
+                if let Err(e) = shortcuts.unregister(*shortcut) {
+                    warn!("Couldn't release {shortcut} after trying it: {e}");
+                }
+                true
+            }
+            Err(e) => {
+                debug!("{shortcut} can't be registered: {e}");
+                false
+            }
+        }
     }
 
-    // Clone binding.id for use in the closure
-    let binding_id_for_closure = binding.id.clone();
-
-    app.global_shortcut()
-        .on_shortcut(shortcut, move |app_handle, scut, event| {
-            if scut == &shortcut {
-                let is_pressed = event.state == ShortcutState::Pressed;
-                handle_shortcut_event(app_handle, &binding_id_for_closure, is_pressed);
+    /// Registers and releases shortcuts until they match the settings and
+    /// what speech is doing.
+    pub fn sync(&mut self, app: &AppHandle) {
+        if !self.initialized {
+            return;
+        }
+        let bindings = settings::get_bindings(app);
+        let wanted = wanted_shortcuts(&bindings, reading_phase(app), self.recording);
+        let (release, take) = changes(&self.registered, &wanted);
+        for id in release {
+            let Some(shortcut) = self.registered.remove(&id) else {
+                continue;
+            };
+            if let Err(e) = app.global_shortcut().unregister(shortcut) {
+                warn!("Couldn't release the '{id}' shortcut {shortcut}: {e}");
             }
-        })
-        .map_err(|e| {
-            let error_msg = format!(
-                "Couldn't register shortcut '{}': {}",
-                binding.current_binding, e
-            );
-            error!("register_tauri_shortcut registration error: {}", error_msg);
-            error_msg
-        })?;
-
-    Ok(())
+        }
+        for (id, shortcut) in take {
+            match register(app, &id, shortcut) {
+                Ok(()) => {
+                    self.registered.insert(id, shortcut);
+                }
+                // Left out of `registered`, so the next sync tries again.
+                Err(e) => warn!("Couldn't register the '{id}' shortcut {shortcut}: {e}"),
+            }
+        }
+    }
 }
 
-/// Unregister a shortcut from Tauri's global-shortcut plugin
-pub fn unregister_shortcut(app: &AppHandle, binding: ShortcutBinding) -> Result<(), String> {
-    let shortcut = match binding.current_binding.parse::<Shortcut>() {
-        Ok(s) => s,
-        Err(e) => {
-            let error_msg = format!(
-                "Failed to parse shortcut '{}' for unregistration: {}",
-                binding.current_binding, e
-            );
-            error!("unregister_tauri_shortcut parse error: {}", error_msg);
-            return Err(error_msg);
-        }
+/// What to release and what to register to get from `registered` to
+/// `wanted`. Keys that move from one action to another are released first.
+fn changes(
+    registered: &HashMap<String, Shortcut>,
+    wanted: &[(String, Shortcut)],
+) -> (Vec<String>, Vec<(String, Shortcut)>) {
+    let stays = |id: &str, shortcut: &Shortcut| {
+        wanted
+            .iter()
+            .any(|(wanted_id, wanted_shortcut)| wanted_id == id && wanted_shortcut == shortcut)
     };
-
-    app.global_shortcut().unregister(shortcut).map_err(|e| {
-        let error_msg = format!(
-            "Failed to unregister shortcut '{}': {}",
-            binding.current_binding, e
-        );
-        error!("unregister_tauri_shortcut error: {}", error_msg);
-        error_msg
-    })?;
-
-    Ok(())
+    let release = registered
+        .iter()
+        .filter(|(id, shortcut)| !stays(id, shortcut))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let take = wanted
+        .iter()
+        .filter(|(id, shortcut)| registered.get(id) != Some(shortcut))
+        .cloned()
+        .collect();
+    (release, take)
 }
 
-/// Whether play/pause should be registered: true while speech plays.
-#[cfg(not(target_os = "linux"))]
-static PLAY_PAUSE_WANTED: AtomicBool = AtomicBool::new(false);
-/// Serializes applying `PLAY_PAUSE_WANTED`, so the latest request wins even
-/// when the background tasks run out of order.
-#[cfg(not(target_os = "linux"))]
-static PLAY_PAUSE_LOCK: Mutex<()> = Mutex::new(());
+fn register(app: &AppHandle, id: &str, shortcut: Shortcut) -> Result<(), String> {
+    let id = id.to_string();
+    app.global_shortcut()
+        .on_shortcut(shortcut, move |app, _, event| {
+            handle_shortcut_event(app, &id, event.state == ShortcutState::Pressed);
+        })
+        .map_err(|e| e.to_string())
+}
 
-/// Registers or unregisters play/pause to match `wanted`. Runs on a background
-/// task, because callers include the main thread, which the plugin needs.
-#[cfg(not(target_os = "linux"))]
-fn sync_play_pause_shortcut(app: &AppHandle, wanted: bool) {
-    PLAY_PAUSE_WANTED.store(wanted, Ordering::SeqCst);
+fn reading_phase(app: &AppHandle) -> ReadingPhase {
+    // Linux has never registered a shortcut for the time of a reading, so
+    // play/pause and Stop don't get their keys there.
+    if cfg!(target_os = "linux") {
+        return ReadingPhase::Idle;
+    }
+    app.try_state::<Arc<TTSManager>>()
+        .map_or(ReadingPhase::Idle, |speech| speech.reading_phase())
+}
+
+/// Registers the saved shortcuts. Calling it again, after the window
+/// reloaded, also ends a recording the old page left open.
+pub fn init(app: &AppHandle) {
+    let mut registry = lock();
+    registry.initialized = true;
+    registry.recording = false;
+    registry.sync(app);
+}
+
+/// Releases every shortcut while keys are recorded, and registers them again
+/// afterwards.
+pub fn set_recording(app: &AppHandle, recording: bool) {
+    let mut registry = lock();
+    registry.recording = recording;
+    registry.sync(app);
+}
+
+/// Brings the registered shortcuts in step on a background thread. For
+/// callers that may be on the main thread, such as the tray menu and the
+/// shortcuts themselves.
+pub fn sync_later(app: &AppHandle) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _guard = PLAY_PAUSE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let wanted = PLAY_PAUSE_WANTED.load(Ordering::SeqCst);
-        let Some(binding) = get_settings(&app)
-            .bindings
-            .get(settings::PLAY_PAUSE_BINDING)
-            .cloned()
-        else {
-            return;
-        };
-        let Ok(shortcut) = binding.current_binding.parse::<Shortcut>() else {
-            return;
-        };
-        let registered = app.global_shortcut().is_registered(shortcut);
-        if wanted && !registered {
-            let _ = register_shortcut(&app, binding);
-        } else if !wanted && registered {
-            let _ = unregister_shortcut(&app, binding);
-        }
-    });
+    tauri::async_runtime::spawn_blocking(move || lock().sync(&app));
 }
 
-/// Register the play/pause shortcut (called when speaking starts). Not
-/// supported on Linux.
-pub fn register_play_pause_shortcut(app: &AppHandle) {
-    #[cfg(target_os = "linux")]
-    let _ = app;
-    #[cfg(not(target_os = "linux"))]
-    sync_play_pause_shortcut(app, true);
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Unregister the play/pause shortcut (called when speaking stops). Not
-/// supported on Linux.
-pub fn unregister_play_pause_shortcut(app: &AppHandle) {
-    #[cfg(target_os = "linux")]
-    let _ = app;
-    #[cfg(not(target_os = "linux"))]
-    sync_play_pause_shortcut(app, false);
+    fn keys(shortcut: &str) -> Shortcut {
+        shortcut.parse().unwrap()
+    }
+
+    fn held(entries: &[(&str, &str)]) -> HashMap<String, Shortcut> {
+        entries
+            .iter()
+            .map(|(id, shortcut)| (id.to_string(), keys(shortcut)))
+            .collect()
+    }
+
+    fn wanted(entries: &[(&str, &str)]) -> Vec<(String, Shortcut)> {
+        entries
+            .iter()
+            .map(|(id, shortcut)| (id.to_string(), keys(shortcut)))
+            .collect()
+    }
+
+    #[test]
+    fn nothing_changes_when_everything_wanted_is_registered() {
+        let entries = [("speak", "ctrl+space"), ("stop", "alt+s")];
+        let (release, take) = changes(&held(&entries), &wanted(&entries));
+        assert!(release.is_empty());
+        assert!(take.is_empty());
+    }
+
+    #[test]
+    fn reading_registers_and_its_end_releases() {
+        let idle = [("speak", "ctrl+space")];
+        let reading = [
+            ("speak", "ctrl+space"),
+            ("play_pause", "alt+p"),
+            ("stop", "alt+s"),
+        ];
+        let (release, take) = changes(&held(&idle), &wanted(&reading));
+        assert!(release.is_empty());
+        assert_eq!(take, wanted(&reading[1..]));
+
+        let (mut release, take) = changes(&held(&reading), &wanted(&idle));
+        release.sort();
+        assert_eq!(release, ["play_pause", "stop"]);
+        assert!(take.is_empty());
+    }
+
+    #[test]
+    fn new_keys_replace_the_old_ones() {
+        let (release, take) = changes(
+            &held(&[("speak", "ctrl+space")]),
+            &wanted(&[("speak", "ctrl+shift+s")]),
+        );
+        assert_eq!(release, ["speak"]);
+        assert_eq!(take, wanted(&[("speak", "ctrl+shift+s")]));
+    }
+
+    #[test]
+    fn a_failed_registration_is_tried_again() {
+        // Nothing is held for "speak" after its registration failed.
+        let (release, take) = changes(&held(&[]), &wanted(&[("speak", "ctrl+space")]));
+        assert!(release.is_empty());
+        assert_eq!(take.len(), 1);
+    }
 }

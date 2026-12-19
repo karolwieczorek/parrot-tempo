@@ -75,13 +75,35 @@ impl From<LogLevel> for tauri_plugin_log::LogLevel {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Type)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Type)]
 pub struct ShortcutBinding {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// The keys Reset gives back. Empty when the action has no default keys.
     pub default_binding: String,
+    /// The keys, such as "ctrl+space". Empty when none are set.
     pub current_binding: String,
+    /// Off: the shortcut keeps its keys but does nothing.
+    #[serde(default = "default_binding_enabled")]
+    pub enabled: bool,
+}
+
+impl ShortcutBinding {
+    pub fn has_keys(&self) -> bool {
+        !self.current_binding.trim().is_empty()
+    }
+
+    /// Whether the shortcut should do something: it is on and has keys.
+    pub fn is_active(&self) -> bool {
+        self.enabled && self.has_keys()
+    }
+}
+
+/// Files from before shortcuts had a switch don't say, and every shortcut in
+/// them that had keys was on.
+fn default_binding_enabled() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
@@ -245,6 +267,22 @@ pub const SETTINGS_STORE_PATH: &str = "settings_store.json";
 /// one would drop the shortcut a user has set.
 pub const SPEAK_BINDING: &str = "speak";
 pub const PLAY_PAUSE_BINDING: &str = "play_pause";
+pub const STOP_BINDING: &str = "stop";
+pub const READ_CLIPBOARD_BINDING: &str = "read_clipboard";
+pub const READ_LAST_BINDING: &str = "read_last";
+
+/// Every action that can have a shortcut, in the order settings lists them.
+pub const BINDING_IDS: [&str; 5] = [
+    SPEAK_BINDING,
+    PLAY_PAUSE_BINDING,
+    STOP_BINDING,
+    READ_CLIPBOARD_BINDING,
+    READ_LAST_BINDING,
+];
+
+/// How Parrot Tempo 0.1.2 and earlier stored a switched-off shortcut: this
+/// text in place of its keys.
+const LEGACY_DISABLED: &str = "disabled";
 
 pub fn get_default_settings() -> AppSettings {
     #[cfg(target_os = "windows")]
@@ -256,32 +294,57 @@ pub fn get_default_settings() -> AppSettings {
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     let default_shortcut = "alt+space";
 
-    let mut bindings = HashMap::new();
-    bindings.insert(
-        SPEAK_BINDING.to_string(),
-        ShortcutBinding {
-            id: SPEAK_BINDING.to_string(),
-            name: "Read Aloud Shortcut".to_string(),
-            description: "Read the selected text aloud. Press again to stop.".to_string(),
-            default_binding: default_shortcut.to_string(),
-            current_binding: default_shortcut.to_string(),
-        },
-    );
     #[cfg(target_os = "macos")]
     let default_play_pause_binding = "option+p";
     #[cfg(not(target_os = "macos"))]
     let default_play_pause_binding = "alt+p";
 
-    bindings.insert(
-        PLAY_PAUSE_BINDING.to_string(),
-        ShortcutBinding {
-            id: PLAY_PAUSE_BINDING.to_string(),
-            name: "Play/Pause Shortcut".to_string(),
-            description: "Pause or resume speech playback.".to_string(),
-            default_binding: default_play_pause_binding.to_string(),
-            current_binding: "disabled".to_string(),
-        },
-    );
+    // (id, name, description, default keys, on)
+    let actions = [
+        (
+            SPEAK_BINDING,
+            "Read selection",
+            "Read the selected text aloud. Press again while reading to stop.",
+            default_shortcut,
+            true,
+        ),
+        (
+            PLAY_PAUSE_BINDING,
+            "Play / pause",
+            "Pause or resume the reading.",
+            default_play_pause_binding,
+            false,
+        ),
+        (STOP_BINDING, "Stop", "Stop the reading.", "", false),
+        (
+            READ_CLIPBOARD_BINDING,
+            "Read clipboard",
+            "Read the text on the clipboard aloud.",
+            "",
+            false,
+        ),
+        (
+            READ_LAST_BINDING,
+            "Read last text again",
+            "Read the text that was read last once more.",
+            "",
+            false,
+        ),
+    ];
+    let bindings = actions
+        .into_iter()
+        .map(|(id, name, description, keys, enabled)| {
+            let binding = ShortcutBinding {
+                id: id.to_string(),
+                name: name.to_string(),
+                description: description.to_string(),
+                default_binding: keys.to_string(),
+                current_binding: keys.to_string(),
+                enabled,
+            };
+            (id.to_string(), binding)
+        })
+        .collect();
 
     AppSettings {
         bindings,
@@ -303,8 +366,35 @@ pub fn get_default_settings() -> AppSettings {
 
 /// Parses stored settings. If the whole object doesn't parse, keeps every
 /// field that does and uses the default for each field that doesn't.
-/// Returns the settings and whether any field was reset.
+/// Returns the settings and whether they differ from what is stored: a field
+/// was reset, or a binding from an older version was brought up to date.
 fn parse_settings(stored: &Value) -> (AppSettings, bool) {
+    let (mut settings, repaired) = parse_stored_fields(stored);
+    let migrated = migrate_disabled_bindings(&mut settings.bindings);
+    (settings, repaired || migrated)
+}
+
+/// Gives a binding stored as "disabled" its default keys back, switched off.
+/// Returns whether any binding changed.
+fn migrate_disabled_bindings(bindings: &mut HashMap<String, ShortcutBinding>) -> bool {
+    let is_legacy = |keys: &str| keys.trim().eq_ignore_ascii_case(LEGACY_DISABLED);
+    let mut changed = false;
+    for binding in bindings.values_mut() {
+        if !is_legacy(&binding.current_binding) {
+            continue;
+        }
+        binding.current_binding = if is_legacy(&binding.default_binding) {
+            String::new()
+        } else {
+            binding.default_binding.clone()
+        };
+        binding.enabled = false;
+        changed = true;
+    }
+    changed
+}
+
+fn parse_stored_fields(stored: &Value) -> (AppSettings, bool) {
     if let Ok(settings) = AppSettings::deserialize(stored) {
         return (settings, false);
     }
@@ -406,13 +496,21 @@ pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
         return defaults;
     };
 
-    let (mut settings, repaired) = parse_settings(&stored);
+    let (settings, changed) = read_stored(&stored);
     debug!("Found existing settings: {:?}", settings);
-    let added = add_missing_bindings(&mut settings);
-    if repaired || added {
+    if changed {
         store.set("settings", merge_into_stored(Some(stored), &settings));
     }
     settings
+}
+
+/// The settings a stored object stands for, with every action this version
+/// has: a file from an older version lacks the ones added since. Returns
+/// the settings and whether they differ from what is stored.
+fn read_stored(stored: &Value) -> (AppSettings, bool) {
+    let (mut settings, changed) = parse_settings(stored);
+    let added = add_missing_bindings(&mut settings);
+    (settings, changed || added)
 }
 
 pub fn get_settings(app: &AppHandle) -> AppSettings {
@@ -421,7 +519,10 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
         .expect("Failed to initialize store");
 
     match store.get("settings") {
-        Some(stored) => parse_settings(&stored).0,
+        // `load_or_create_app_settings` saves what an older file lacks.
+        // The window asks for the settings before that has run, and must
+        // get every action all the same.
+        Some(stored) => read_stored(&stored).0,
         None => get_default_settings(),
     }
 }
@@ -718,6 +819,136 @@ mod tests {
         settings.bindings.remove("play_pause");
         assert!(add_missing_bindings(&mut settings));
         assert!(settings.bindings.contains_key("play_pause"));
+    }
+
+    /// The bindings as Parrot Tempo 0.1.2 saved them: no `enabled`, and
+    /// play/pause off through the text "disabled".
+    fn stored_bindings_of_0_1_2(play_pause: &str) -> Value {
+        serde_json::json!({
+            "speak": {
+                "id": "speak",
+                "name": "Read Aloud Shortcut",
+                "description": "Read the selected text aloud. Press again to stop.",
+                "default_binding": "ctrl+space",
+                "current_binding": "ctrl+shift+s"
+            },
+            "play_pause": {
+                "id": "play_pause",
+                "name": "Play/Pause Shortcut",
+                "description": "Pause or resume speech playback.",
+                "default_binding": "alt+p",
+                "current_binding": play_pause
+            }
+        })
+    }
+
+    #[test]
+    fn a_new_install_has_read_selection_on_and_the_rest_off() {
+        let bindings = get_default_settings().bindings;
+        assert_eq!(bindings.len(), BINDING_IDS.len());
+        for id in BINDING_IDS {
+            assert_eq!(bindings[id].id, id);
+            assert_eq!(bindings[id].current_binding, bindings[id].default_binding);
+        }
+        assert!(bindings[SPEAK_BINDING].is_active());
+        // Play/pause has its keys ready but is switched off.
+        assert!(bindings[PLAY_PAUSE_BINDING].has_keys());
+        assert!(!bindings[PLAY_PAUSE_BINDING].enabled);
+        for id in [STOP_BINDING, READ_CLIPBOARD_BINDING, READ_LAST_BINDING] {
+            assert!(!bindings[id].has_keys(), "{id}");
+            assert!(!bindings[id].enabled, "{id}");
+        }
+    }
+
+    #[test]
+    fn disabled_play_pause_becomes_its_default_keys_switched_off() {
+        let mut stored = stored_defaults();
+        stored["bindings"] = stored_bindings_of_0_1_2("disabled");
+        let (mut settings, changed) = parse_settings(&stored);
+        // The file is written again, so the change is saved.
+        assert!(changed);
+        let play_pause = &settings.bindings[PLAY_PAUSE_BINDING];
+        assert_eq!(play_pause.current_binding, "alt+p");
+        assert!(!play_pause.enabled);
+        assert!(!play_pause.is_active());
+        // Bindings that don't say are on, with the keys they had.
+        let speak = &settings.bindings[SPEAK_BINDING];
+        assert_eq!(speak.current_binding, "ctrl+shift+s");
+        assert!(speak.enabled);
+
+        // The actions this version adds arrive without keys, switched off.
+        assert!(add_missing_bindings(&mut settings));
+        for id in [STOP_BINDING, READ_CLIPBOARD_BINDING, READ_LAST_BINDING] {
+            assert!(!settings.bindings[id].has_keys(), "{id}");
+            assert!(!settings.bindings[id].enabled, "{id}");
+        }
+
+        // Once saved, the file needs no more changes.
+        let saved = merge_into_stored(Some(stored), &settings);
+        assert_eq!(saved["bindings"]["play_pause"]["current_binding"], "alt+p");
+        assert_eq!(saved["bindings"]["play_pause"]["enabled"], false);
+        assert_eq!(saved["bindings"]["speak"]["enabled"], true);
+        let (mut again, changed) = parse_settings(&saved);
+        assert!(!changed);
+        assert!(!add_missing_bindings(&mut again));
+    }
+
+    #[test]
+    fn a_file_of_0_1_2_reads_with_every_action_before_it_is_saved_again() {
+        let mut stored = stored_defaults();
+        stored["bindings"] = stored_bindings_of_0_1_2("disabled");
+        let (settings, changed) = read_stored(&stored);
+        assert!(changed);
+        let mut ids: Vec<&str> = settings.bindings.keys().map(String::as_str).collect();
+        ids.sort_unstable();
+        let mut expected = BINDING_IDS;
+        expected.sort_unstable();
+        assert_eq!(ids, expected);
+        assert!(!settings.bindings[PLAY_PAUSE_BINDING].enabled);
+
+        // A file this version saved reads as it is.
+        let saved = merge_into_stored(Some(stored), &settings);
+        let (again, changed) = read_stored(&saved);
+        assert!(!changed);
+        assert_eq!(again.bindings, settings.bindings);
+    }
+
+    #[test]
+    fn play_pause_that_had_keys_stays_on_with_them() {
+        let mut stored = stored_defaults();
+        stored["bindings"] = stored_bindings_of_0_1_2("ctrl+shift+p");
+        let (settings, changed) = parse_settings(&stored);
+        assert!(!changed);
+        let play_pause = &settings.bindings[PLAY_PAUSE_BINDING];
+        assert_eq!(play_pause.current_binding, "ctrl+shift+p");
+        assert!(play_pause.enabled);
+    }
+
+    #[test]
+    fn disabled_is_migrated_whatever_its_case_and_default() {
+        let mut stored = stored_defaults();
+        stored["bindings"] = stored_bindings_of_0_1_2(" Disabled ");
+        stored["bindings"]["play_pause"]["default_binding"] = serde_json::json!("disabled");
+        let (settings, changed) = parse_settings(&stored);
+        assert!(changed);
+        let play_pause = &settings.bindings[PLAY_PAUSE_BINDING];
+        assert_eq!(play_pause.current_binding, "");
+        assert!(!play_pause.enabled);
+    }
+
+    #[test]
+    fn a_switched_off_shortcut_survives_a_round_trip_with_its_keys() {
+        let mut settings = get_default_settings();
+        let speak = settings.bindings.get_mut(SPEAK_BINDING).unwrap();
+        speak.current_binding = "ctrl+shift+s".to_string();
+        speak.enabled = false;
+        let saved = merge_into_stored(None, &settings);
+        let (loaded, changed) = parse_settings(&saved);
+        assert!(!changed);
+        assert_eq!(
+            loaded.bindings[SPEAK_BINDING],
+            settings.bindings[SPEAK_BINDING]
+        );
     }
 
     #[test]

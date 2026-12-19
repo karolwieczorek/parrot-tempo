@@ -2,12 +2,15 @@ import React from "react";
 
 interface SettingsGroupProps {
   title?: string;
+  /** Shown after the title, on the same line. */
+  hint?: string;
   description?: string;
   children: React.ReactNode;
 }
 
 export const SettingsGroup: React.FC<SettingsGroupProps> = ({
   title,
+  hint,
   description,
   children,
 }) => {
@@ -17,6 +20,11 @@ export const SettingsGroup: React.FC<SettingsGroupProps> = ({
         <div className="px-4">
           <h2 className="text-xs font-medium text-mid-gray uppercase tracking-wide">
             {title}
+            {hint && (
+              <span className="ms-1.5 font-normal normal-case tracking-normal before:content-['·'] before:me-1.5">
+                {hint}
+              </span>
+            )}
           </h2>
           {description && (
             <p className="text-xs text-mid-gray mt-1">{description}</p>

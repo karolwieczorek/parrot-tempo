@@ -10,13 +10,15 @@ use std::sync::{Arc, Mutex};
 use log::{error, warn};
 use tauri::menu::{CheckMenuItem, IconMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIcon;
-use tauri::{AppHandle, Emitter, Manager, Wry};
-use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri::{AppHandle, Manager, Wry};
 
 use crate::actions;
 use crate::managers::tts::{self, ReadingPhase, TTSManager};
 use crate::menu_icons::{self, MenuIcon};
-use crate::settings::{self, AppSettings, PLAY_PAUSE_BINDING, SPEAK_BINDING};
+use crate::settings::{
+    self, AppSettings, PLAY_PAUSE_BINDING, READ_CLIPBOARD_BINDING, READ_LAST_BINDING,
+    SPEAK_BINDING, STOP_BINDING,
+};
 use crate::tray::{get_current_theme, AppTheme};
 
 /// The speeds the menu offers, the same ones the overlay's speed chip steps
@@ -108,9 +110,13 @@ pub struct MenuState {
     pub voice: String,
     /// The voices the Voice submenu lists.
     pub voices: Vec<String>,
-    /// The shortcuts assigned in settings, ready to show ("Ctrl+Space").
+    /// The shortcuts that are switched on in settings, ready to show
+    /// ("Ctrl+Space"). `None` for one that is off or has no keys.
     pub read_shortcut: Option<String>,
+    pub clipboard_shortcut: Option<String>,
+    pub last_shortcut: Option<String>,
     pub pause_shortcut: Option<String>,
+    pub stop_shortcut: Option<String>,
     /// Whether menus are dark, so icons must be light.
     pub dark_menu: bool,
     /// Icon height in pixels, for the display's scale.
@@ -153,14 +159,14 @@ pub fn row_views(state: &MenuState) -> Vec<RowView> {
         view(
             Row::ReadClipboard,
             "Read clipboard",
-            None,
+            state.clipboard_shortcut.clone(),
             true,
             MenuIcon::Clipboard,
         ),
         view(
             Row::ReadLast,
             "Read last text again",
-            None,
+            state.last_shortcut.clone(),
             state.has_last_text,
             MenuIcon::Repeat,
         ),
@@ -175,7 +181,13 @@ pub fn row_views(state: &MenuState) -> Vec<RowView> {
                 MenuIcon::Pause
             },
         ),
-        view(Row::Stop, "Stop", None, reading, MenuIcon::Stop),
+        view(
+            Row::Stop,
+            "Stop",
+            state.stop_shortcut.clone(),
+            reading,
+            MenuIcon::Stop,
+        ),
         view(
             Row::Speed,
             "Speed",
@@ -251,13 +263,9 @@ fn speed_from_id(id: &str) -> Option<f32> {
     SPEEDS.into_iter().find(|option| is_speed(*option, speed))
 }
 
-/// A saved shortcut such as "ctrl+space" as menus show it: "Ctrl+Space".
-/// `None` when the action has no shortcut.
+/// Saved keys such as "ctrl+space" as menus show them: "Ctrl+Space".
+/// `None` when there are no keys.
 pub fn shortcut_label(binding: &str) -> Option<String> {
-    let binding = binding.trim();
-    if binding.is_empty() || binding.eq_ignore_ascii_case("disabled") {
-        return None;
-    }
     let keys: Vec<String> = binding
         .split('+')
         .map(str::trim)
@@ -302,8 +310,11 @@ fn capitalized(text: &str) -> String {
     }
 }
 
+/// The keys to show next to an action's row: only those of a shortcut that
+/// is switched on, since the others do nothing.
 fn binding_label(settings: &AppSettings, id: &str) -> Option<String> {
-    shortcut_label(&settings.bindings.get(id)?.current_binding)
+    let binding = settings.bindings.get(id).filter(|b| b.is_active())?;
+    shortcut_label(&binding.current_binding)
 }
 
 /// Kokoro's voices by the first letter of their ids, which is the language.
@@ -672,7 +683,10 @@ fn current_state(app: &AppHandle) -> MenuState {
         voices: voice_shortlist(&voice, &known),
         voice,
         read_shortcut: binding_label(&settings, SPEAK_BINDING),
+        clipboard_shortcut: binding_label(&settings, READ_CLIPBOARD_BINDING),
+        last_shortcut: binding_label(&settings, READ_LAST_BINDING),
         pause_shortcut: binding_label(&settings, PLAY_PAUSE_BINDING),
+        stop_shortcut: binding_label(&settings, STOP_BINDING),
         dark_menu: get_current_theme(app) != AppTheme::Light,
         icon_height: menu_icons::height_for_scale(scale),
     }
@@ -738,10 +752,10 @@ pub fn handle_event(app: &AppHandle, id: &str) {
     }
     match Row::from_id(id) {
         Some(Row::ReadSelection) => read_selection(app),
-        Some(Row::ReadClipboard) => read_clipboard(app),
-        Some(Row::ReadLast) => read_last_text(app),
+        Some(Row::ReadClipboard) => actions::read_clipboard(app),
+        Some(Row::ReadLast) => actions::read_last_text(app),
         Some(Row::Pause) => actions::toggle_pause(app),
-        Some(Row::Stop) => app.state::<Arc<TTSManager>>().stop(),
+        Some(Row::Stop) => actions::stop_reading(app),
         Some(Row::Unload) => {
             let speech = app.state::<Arc<TTSManager>>();
             if speech.is_model_loaded() {
@@ -768,22 +782,6 @@ fn read_selection(app: &AppHandle) {
     actions::read_selection(app);
 }
 
-fn read_clipboard(app: &AppHandle) {
-    let text = app.clipboard().read_text().unwrap_or_default();
-    if text.trim().is_empty() {
-        let _ = app.emit("tts-error", "The clipboard has no text to read.");
-        return;
-    }
-    actions::speak_text(app, &text, Some("Clipboard".to_string()));
-}
-
-fn read_last_text(app: &AppHandle) {
-    match app.state::<Arc<TTSManager>>().last_text() {
-        Some(text) => actions::speak_text(app, &text, None),
-        None => warn!("There is no last text to read again."),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -798,7 +796,10 @@ mod tests {
             voice: "af_heart".to_string(),
             voices: voice_shortlist("af_heart", &[]),
             read_shortcut: Some("Ctrl+Space".to_string()),
+            clipboard_shortcut: None,
+            last_shortcut: None,
             pause_shortcut: None,
+            stop_shortcut: None,
             dark_menu: true,
             icon_height: 16,
         }
@@ -934,11 +935,11 @@ mod tests {
             row(&views, Row::ReadSelection).hint.as_deref(),
             Some("Ctrl+Space")
         );
-        // Play/pause has no shortcut until one is set.
-        assert_eq!(row(&views, Row::Pause).hint, None);
+        // The other actions have no shortcut until one is set and switched on.
         for row_without_shortcut in [
             Row::ReadClipboard,
             Row::ReadLast,
+            Row::Pause,
             Row::Stop,
             Row::Unload,
             Row::Settings,
@@ -948,13 +949,20 @@ mod tests {
         }
 
         state.read_shortcut = Some("Ctrl+Shift+R".to_string());
+        state.clipboard_shortcut = Some("Alt+C".to_string());
+        state.last_shortcut = Some("Alt+L".to_string());
         state.pause_shortcut = Some("Alt+P".to_string());
+        state.stop_shortcut = Some("Alt+S".to_string());
         let views = row_views(&state);
-        assert_eq!(
-            row(&views, Row::ReadSelection).hint.as_deref(),
-            Some("Ctrl+Shift+R")
-        );
-        assert_eq!(row(&views, Row::Pause).hint.as_deref(), Some("Alt+P"));
+        for (shown, keys) in [
+            (Row::ReadSelection, "Ctrl+Shift+R"),
+            (Row::ReadClipboard, "Alt+C"),
+            (Row::ReadLast, "Alt+L"),
+            (Row::Pause, "Alt+P"),
+            (Row::Stop, "Alt+S"),
+        ] {
+            assert_eq!(row(&views, shown).hint.as_deref(), Some(keys));
+        }
     }
 
     #[test]
@@ -962,20 +970,44 @@ mod tests {
         let settings = settings::get_default_settings();
         // The speak shortcut differs by platform, so only check it's shown.
         assert!(binding_label(&settings, SPEAK_BINDING).is_some());
-        // Play/pause is off by default.
-        assert_eq!(binding_label(&settings, PLAY_PAUSE_BINDING), None);
-        assert_eq!(binding_label(&settings, "no_such_action"), None);
+        // Play/pause has keys but is off by default; the rest have no keys.
+        for id in [
+            PLAY_PAUSE_BINDING,
+            STOP_BINDING,
+            READ_CLIPBOARD_BINDING,
+            READ_LAST_BINDING,
+            "no_such_action",
+        ] {
+            assert_eq!(binding_label(&settings, id), None, "{id}");
+        }
+    }
 
-        let mut changed = settings;
-        changed
-            .bindings
-            .get_mut(PLAY_PAUSE_BINDING)
-            .unwrap()
-            .current_binding = "ctrl+shift+p".to_string();
+    #[test]
+    fn only_shortcuts_that_are_on_are_shown() {
+        let mut settings = settings::get_default_settings();
+        for (id, keys) in [
+            (PLAY_PAUSE_BINDING, "ctrl+shift+p"),
+            (STOP_BINDING, "alt+s"),
+        ] {
+            let binding = settings.bindings.get_mut(id).unwrap();
+            binding.current_binding = keys.to_string();
+            binding.enabled = true;
+        }
         assert_eq!(
-            binding_label(&changed, PLAY_PAUSE_BINDING).as_deref(),
+            binding_label(&settings, PLAY_PAUSE_BINDING).as_deref(),
             Some("Ctrl+Shift+P")
         );
+        assert_eq!(
+            binding_label(&settings, STOP_BINDING).as_deref(),
+            Some("Alt+S")
+        );
+
+        // Switched off, a shortcut keeps its keys but the menu hides them.
+        for id in [SPEAK_BINDING, PLAY_PAUSE_BINDING, STOP_BINDING] {
+            settings.bindings.get_mut(id).unwrap().enabled = false;
+            assert_eq!(binding_label(&settings, id), None, "{id}");
+            assert!(settings.bindings[id].has_keys());
+        }
     }
 
     #[test]
@@ -987,8 +1019,7 @@ mod tests {
         );
         assert_eq!(shortcut_label("Control+;").as_deref(), Some("Ctrl+;"));
         assert_eq!(shortcut_label("shift+up").as_deref(), Some("Shift+Up"));
-        assert_eq!(shortcut_label("disabled"), None);
-        assert_eq!(shortcut_label("Disabled"), None);
+        assert_eq!(shortcut_label(""), None);
         assert_eq!(shortcut_label("  "), None);
     }
 

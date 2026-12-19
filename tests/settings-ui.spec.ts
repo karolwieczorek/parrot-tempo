@@ -64,12 +64,11 @@ test.describe("Settings UI (mocked Tauri backend)", () => {
     await expect(page.getByText(/check for updates/i)).toHaveCount(0);
   });
 
-  test("Shortcuts holds both shortcut controls", async ({ page }) => {
+  test("Shortcuts holds the shortcut controls", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByText("Read Aloud Shortcut")).toHaveCount(0);
+    await expect(page.getByTestId("shortcut-keys")).toHaveCount(0);
     await page.getByText("Shortcuts", { exact: true }).first().click();
-    await expect(page.getByText("Read Aloud Shortcut")).toBeVisible();
-    await expect(page.getByText("Play/Pause Shortcut")).toBeVisible();
+    await expect(page.getByTestId("shortcut-keys")).toHaveCount(5);
   });
 
   test("About links to this fork and credits Parrot and Handy", async ({

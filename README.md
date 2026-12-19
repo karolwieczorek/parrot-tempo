@@ -30,7 +30,7 @@ Parrot Tempo is in early development and works like Parrot for now. Planned:
 2. Press `Option+Space` on macOS or `Ctrl+Space` on Windows and Linux.
 3. Parrot Tempo reads it aloud. Press the shortcut again to stop.
 
-You can change the shortcut, or turn on a pause/resume shortcut (`Option+P` on macOS, `Alt+P` on Windows), in **Settings → General**.
+You can change the shortcut or switch it off in **Settings → Shortcuts**. The same page has shortcuts for play/pause (`Option+P` on macOS, `Alt+P` on Windows, off until you switch it on), Stop, Read clipboard and Read last text again.
 
 Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB model that runs on any modern CPU. Your text never leaves your device.
 

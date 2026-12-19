@@ -161,12 +161,16 @@ pub struct ShortcutsInitialized;
 /// Initialize keyboard shortcuts.
 /// On macOS, this should be called after accessibility permissions are granted.
 /// This is idempotent - calling it multiple times is safe.
+/// `async` keeps it off the main thread, which registering shortcuts needs free.
 #[specta::specta]
-#[tauri::command]
+#[tauri::command(async)]
 pub fn initialize_shortcuts(app: AppHandle) -> Result<(), String> {
     // Check if already initialized
     if app.try_state::<ShortcutsInitialized>().is_some() {
         log::debug!("Shortcuts already initialized");
+        // The window reloaded. If the old page was recording keys, the
+        // shortcuts are still released.
+        crate::shortcut::resume_shortcuts(app);
         return Ok(());
     }
 

@@ -65,6 +65,7 @@
     "howToUseTitle": "How to use",
     "howToUseStep1": "Select any text",
     "howToUseStep2": "Press <shortcut /> to read aloud",
+    "howToUseStep2Tray": "Click the tray icon to read aloud",
     "modelSettings": {
       "title": "{{model}} Settings",
       "kokoroVoice": {
@@ -109,24 +110,6 @@
           "sec5": "After 5 seconds (Debug)"
         }
       },
-      "shortcut": {
-        "pressKeys": "Press keys...",
-        "bindings": {
-          "speak": {
-            "name": "Read Aloud Shortcut",
-            "description": "Read the selected text aloud. Press again to stop."
-          },
-          "play_pause": {
-            "name": "Play/Pause Shortcut",
-            "description": "Pause or resume speech playback."
-          }
-        },
-        "errors": {
-          "restore": "Failed to restore original shortcut",
-          "set": "Failed to set shortcut: {{error}}",
-          "reset": "Failed to reset shortcut to original value"
-        }
-      },
       "language": {
         "title": "Language",
         "description": "Select the language for text-to-speech synthesis.",
@@ -134,7 +117,43 @@
       }
     },
     "shortcuts": {
-      "title": "Shortcuts"
+      "title": "Shortcuts",
+      "hint": "click a shortcut to change it",
+      "note": "Shortcuts work in every app. A switched-off shortcut keeps its keys but does nothing until you switch it on again.",
+      "notSet": "Not set",
+      "pressKeys": "Press keys...",
+      "needsKeys": "Record keys first",
+      "change": "Change the keys for {{action}}",
+      "switch": "{{action}} shortcut",
+      "actions": {
+        "speak": {
+          "name": "Read selection",
+          "subtitle": "Press again while reading to stop",
+          "description": "Reads the text you selected, in any app."
+        },
+        "play_pause": {
+          "name": "Play / pause",
+          "description": "Pauses or resumes the reading. Takes its keys only while something is being read, so other apps can use them the rest of the time."
+        },
+        "stop": {
+          "name": "Stop",
+          "description": "Stops the reading. Takes its keys only while something is being read, so other apps can use them the rest of the time."
+        },
+        "read_clipboard": {
+          "name": "Read clipboard",
+          "description": "Reads the text on the clipboard."
+        },
+        "read_last": {
+          "name": "Read last text again",
+          "description": "Reads the last text once more."
+        }
+      },
+      "errors": {
+        "usedByAction": "{{keys}} is already used by {{action}}. The shortcut wasn't changed.",
+        "unavailable": "{{keys}} is taken by Windows or another app. The shortcut wasn't changed.",
+        "invalid": "{{keys}} can't be a shortcut. Use one key, with or without Ctrl, Alt, Shift or Win.",
+        "failed": "Couldn't change the shortcut. Please try again."
+      }
     },
     "models": {
       "title": "Voice models",
