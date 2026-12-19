@@ -4,6 +4,7 @@ mod audio;
 mod commands;
 mod input;
 mod managers;
+mod menu_icons;
 mod model_families;
 mod overlay;
 #[cfg(windows)]
@@ -15,6 +16,7 @@ mod signal_handle;
 mod source_app;
 mod text_normalization;
 mod tray;
+mod tray_menu;
 mod utils;
 
 use tauri_specta::{collect_commands, Builder};
@@ -33,7 +35,7 @@ use std::sync::Arc;
 use tauri::image::Image;
 
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Listener, Manager};
+use tauri::{AppHandle, Listener, Manager};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_log::{Builder as LogBuilder, RotationStrategy, Target, TargetKind};
 
@@ -129,7 +131,7 @@ fn build_console_filter() -> env_filter::Filter {
     builder.build()
 }
 
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(main_window) = app.get_webview_window("main") {
         // First, ensure the window is visible
         if let Err(e) = main_window.show() {
@@ -175,6 +177,15 @@ fn initialize_core_logic(
         TTSManager::new(app_handle, model_manager.clone(), espeak_paths)
             .expect("Failed to initialize speech manager"),
     );
+
+    // "Read last text again" starts out with the newest text in the history.
+    if let Some(history_manager) = app_handle.try_state::<Arc<HistoryManager>>() {
+        match history_manager.get_latest_entry() {
+            Ok(Some(entry)) => speech_manager.remember_text(&entry.text),
+            Ok(None) => {}
+            Err(e) => log::warn!("Couldn't read the last text from the history: {e:#}"),
+        }
+    }
 
     // Add managers to Tauri's managed state
     app_handle.manage(model_manager.clone());
@@ -247,39 +258,13 @@ fn initialize_core_logic(
         )
         .show_menu_on_left_click(true)
         .icon_as_template(true)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "settings" => {
-                show_main_window(app);
-            }
-            "check_updates" => {
-                let settings = settings::get_settings(app);
-                if settings.update_checks_enabled {
-                    show_main_window(app);
-                    let _ = app.emit("check-for-updates", ());
-                }
-            }
-            "copy_last_text" => {
-                tray::copy_last_text(app);
-            }
-            "unload_model" => {
-                let tts_manager = app.state::<Arc<TTSManager>>();
-                if !tts_manager.is_model_loaded() {
-                    log::warn!("No TTS model is currently loaded.");
-                    return;
-                }
-                tts_manager.unload_model();
-            }
-            "quit" => {
-                app.exit(0);
-            }
-            _ => {}
-        })
+        .on_menu_event(|app, event| tray_menu::handle_event(app, event.id.as_ref()))
         .build(app_handle)
         .unwrap();
     app_handle.manage(tray);
 
-    // Initialize tray menu with idle state
-    tray::update_tray_menu(app_handle);
+    // Build the tray menu for the current state
+    tray_menu::init(app_handle);
 
     #[cfg(windows)]
     {
@@ -290,10 +275,11 @@ fn initialize_core_logic(
         ));
     }
 
-    // Refresh tray menu when model state changes (e.g., to update "Unload Model" enabled state)
+    // Refresh the tray menu when the model loads or unloads: "Unload voice
+    // model" follows it, and a loaded model says which voices it has.
     let app_handle_for_listener = app_handle.clone();
     app_handle.listen("model-state-changed", move |_| {
-        tray::update_tray_menu(&app_handle_for_listener);
+        tray_menu::refresh(&app_handle_for_listener);
     });
 
     // Apply show_tray_icon setting
@@ -478,6 +464,10 @@ pub fn run() {
                 log::info!("Theme changed to: {:?}", theme);
                 // Update tray icon to match new theme, maintaining idle state
                 tray::change_tray_icon(window.app_handle());
+            }
+            tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                // The tray menu's icons are sized for the display's scale.
+                tray_menu::refresh(window.app_handle());
             }
             _ => {}
         })

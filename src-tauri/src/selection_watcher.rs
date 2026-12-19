@@ -23,6 +23,7 @@ use tauri::tray::TrayIcon;
 use tauri::{AppHandle, Manager};
 
 use windows::core::Interface;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
@@ -31,7 +32,7 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationTreeWalker, UIA_TextPatternId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
+    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
 };
 
 use crate::actions;
@@ -68,6 +69,8 @@ enum Command {
     Enter,
     /// A left click on the tray icon (button released).
     LeftClick,
+    /// "Read selection" in the tray menu.
+    ReadSelection,
     /// Redraw the icon, after a theme change.
     Redraw,
 }
@@ -99,6 +102,7 @@ impl SelectionWatcher {
                                 watcher.hover = watcher.live.clone();
                             }
                             Ok(Command::LeftClick) => watcher.click(),
+                            Ok(Command::ReadSelection) => watcher.read_selection(),
                             Ok(Command::Redraw) => watcher.applied = None,
                             Err(RecvTimeoutError::Timeout) => watcher.poll(POLL_MAX_CHARS),
                             Err(RecvTimeoutError::Disconnected) => break,
@@ -124,6 +128,11 @@ impl SelectionWatcher {
 
     pub fn left_clicked(&self) {
         let _ = self.tx.send(Command::LeftClick);
+    }
+
+    /// Reads the selection of the app the user was in before the tray menu.
+    pub fn read_selection(&self) {
+        let _ = self.tx.send(Command::ReadSelection);
     }
 
     pub fn redraw(&self) {
@@ -158,6 +167,8 @@ struct Watcher {
     live: Option<Selection>,
     /// The selection when the pointer entered the tray icon.
     hover: Option<Selection>,
+    /// The last window in front that wasn't Parrot's or the taskbar's.
+    last_window: Option<isize>,
     /// The selection when the current reading started.
     reading_fingerprint: Option<u64>,
     last_phase: ReadingPhase,
@@ -183,6 +194,7 @@ impl Watcher {
             uia,
             live: None,
             hover: None,
+            last_window: None,
             reading_fingerprint: None,
             last_phase: ReadingPhase::Idle,
             applied: None,
@@ -200,6 +212,10 @@ impl Watcher {
 
     /// Reads the focused app's selection into `live`.
     fn poll(&mut self, max_chars: i32) {
+        let foreground = foreground_window_to_watch();
+        if let Some((window, _)) = foreground {
+            self.last_window = Some(window);
+        }
         if !self.enabled.load(Ordering::Relaxed) {
             self.live = None;
             self.hover = None;
@@ -208,7 +224,7 @@ impl Watcher {
         let Some(uia) = &self.uia else {
             return;
         };
-        let Some(pid) = foreground_pid_to_watch() else {
+        let Some((_, pid)) = foreground else {
             // Parrot or the taskbar is in front: keep what was selected.
             return;
         };
@@ -302,6 +318,41 @@ impl Watcher {
         }
     }
 
+    /// "Read selection" in the tray menu. The menu took the keyboard focus,
+    /// so the selection seen before it opened is read. When none was seen
+    /// (watching is off, or the app doesn't report its selection), the app
+    /// that was in front gets the focus back and is asked to copy, as the
+    /// shortcut does.
+    fn read_selection(&mut self) {
+        let selection = self.live.clone().or(self.hover.take());
+        debug!(
+            "Tray menu reads the selection: {}",
+            match &selection {
+                Some(selection) => format!("{} words seen", selection.words),
+                None => "none seen, copying".to_string(),
+            }
+        );
+        match selection {
+            Some(selection) => {
+                actions::speak_text(&self.app, &selection.text, selection.app.clone());
+                self.reading_fingerprint = Some(selection.fingerprint);
+                self.last_phase = ReadingPhase::Preparing;
+            }
+            None => {
+                if let Some(window) = self.last_window {
+                    let window = HWND(window as *mut std::ffi::c_void);
+                    // SAFETY: plain Win32 calls on a handle that is checked first.
+                    unsafe {
+                        if IsWindow(Some(window)).as_bool() {
+                            let _ = SetForegroundWindow(window);
+                        }
+                    }
+                }
+                actions::read_selection(&self.app);
+            }
+        }
+    }
+
     /// Follows speech and shows the right icon, tooltip and click behavior.
     fn update_tray(&mut self) {
         let phase = self.phase();
@@ -367,8 +418,8 @@ fn fingerprint(text: &str) -> u64 {
     hasher.finish()
 }
 
-/// The foreground window's process, unless it's Parrot or the taskbar.
-fn foreground_pid_to_watch() -> Option<u32> {
+/// The foreground window and its process, unless it's Parrot or the taskbar.
+fn foreground_window_to_watch() -> Option<(isize, u32)> {
     // SAFETY: plain Win32 calls; the class name buffer outlives the call.
     unsafe {
         let window = GetForegroundWindow();
@@ -386,7 +437,7 @@ fn foreground_pid_to_watch() -> Option<u32> {
         if SHELL_WINDOW_CLASSES.contains(&class.as_str()) {
             return None;
         }
-        Some(pid)
+        Some((window.0 as isize, pid))
     }
 }
 

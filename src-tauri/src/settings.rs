@@ -449,6 +449,8 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
 
     let merged = merge_into_stored(store.get("settings"), &settings);
     store.set("settings", merged);
+    // The tray menu shows the speed, the voice and the shortcuts.
+    crate::tray_menu::refresh(app);
 }
 
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {

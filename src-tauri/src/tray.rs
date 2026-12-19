@@ -1,13 +1,10 @@
-use crate::managers::history::HistoryManager;
-use crate::managers::tts::{ReadingPhase, TTSManager};
+use crate::managers::tts::ReadingPhase;
 use crate::settings;
-use log::{error, info, warn};
-use std::sync::Arc;
+use crate::tray_menu;
+use log::{error, info};
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIcon;
 use tauri::{AppHandle, Manager, Theme};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppTheme {
@@ -177,11 +174,11 @@ pub fn sync_selection_watching(app: &AppHandle) {
 
 pub fn change_tray_icon(app: &AppHandle) {
     // On Windows the selection watcher owns the icon (the same for both
-    // themes), so only the menu needs refreshing.
+    // themes), so only the menu's icons need their other color.
     #[cfg(windows)]
     if let Some(watcher) = app.try_state::<crate::selection_watcher::SelectionWatcher>() {
         watcher.redraw();
-        update_tray_menu(app);
+        tray_menu::refresh(app);
         return;
     }
 
@@ -199,72 +196,7 @@ pub fn change_tray_icon(app: &AppHandle) {
         .expect("failed to set icon"),
     ));
 
-    update_tray_menu(app);
-}
-
-pub fn update_tray_menu(app: &AppHandle) {
-    let settings = settings::get_settings(app);
-
-    // Platform-specific accelerators
-    #[cfg(target_os = "macos")]
-    let (settings_accelerator, quit_accelerator) = (Some("Cmd+,"), Some("Cmd+Q"));
-    #[cfg(not(target_os = "macos"))]
-    let (settings_accelerator, quit_accelerator) = (Some("Ctrl+,"), Some("Ctrl+Q"));
-
-    // Create common menu items
-    let version = &app.package_info().version;
-    let version_label = if cfg!(debug_assertions) {
-        format!("Parrot v{version} (Dev)")
-    } else {
-        format!("Parrot v{version}")
-    };
-    let version_i = MenuItem::with_id(app, "version", &version_label, false, None::<&str>)
-        .expect("failed to create version item");
-    let settings_i = MenuItem::with_id(app, "settings", "Settings...", true, settings_accelerator)
-        .expect("failed to create settings item");
-    let check_updates_i = MenuItem::with_id(
-        app,
-        "check_updates",
-        "Check for Updates...",
-        settings.update_checks_enabled,
-        None::<&str>,
-    )
-    .expect("failed to create check updates item");
-    let copy_last_text_i =
-        MenuItem::with_id(app, "copy_last_text", "Copy Last Text", true, None::<&str>)
-            .expect("failed to create copy last text item");
-    let model_loaded = app.state::<Arc<TTSManager>>().is_model_loaded();
-    let unload_model_i = MenuItem::with_id(
-        app,
-        "unload_model",
-        "Unload Model",
-        model_loaded,
-        None::<&str>,
-    )
-    .expect("failed to create unload model item");
-    let quit_i = MenuItem::with_id(app, "quit", "Quit", true, quit_accelerator)
-        .expect("failed to create quit item");
-    let separator = || PredefinedMenuItem::separator(app).expect("failed to create separator");
-
-    let menu = Menu::with_items(
-        app,
-        &[
-            &version_i,
-            &separator(),
-            &copy_last_text_i,
-            &unload_model_i,
-            &separator(),
-            &settings_i,
-            &check_updates_i,
-            &separator(),
-            &quit_i,
-        ],
-    )
-    .expect("failed to create menu");
-
-    let tray = app.state::<TrayIcon>();
-    let _ = tray.set_menu(Some(menu));
-    let _ = tray.set_icon_as_template(true);
+    tray_menu::refresh(app);
 }
 
 pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
@@ -275,31 +207,6 @@ pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
         info!("Tray visibility set to: {}", visible);
     }
     sync_selection_watching(app);
-}
-
-pub fn copy_last_text(app: &AppHandle) {
-    let Some(history_manager) = app.try_state::<Arc<HistoryManager>>() else {
-        warn!("Speech history is unavailable, so there's no last text to copy.");
-        return;
-    };
-    let entry = match history_manager.get_latest_entry() {
-        Ok(Some(entry)) => entry,
-        Ok(None) => {
-            warn!("No history entries available for tray copy.");
-            return;
-        }
-        Err(err) => {
-            error!("Failed to fetch last history entry: {}", err);
-            return;
-        }
-    };
-
-    if let Err(err) = app.clipboard().write_text(&entry.text) {
-        error!("Failed to copy last text to clipboard: {}", err);
-        return;
-    }
-
-    info!("Copied last text to clipboard via tray.");
 }
 
 #[cfg(test)]

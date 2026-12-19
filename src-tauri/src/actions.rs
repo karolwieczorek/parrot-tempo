@@ -6,6 +6,9 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 const SHORTCUT_SETTLE_DELAY_MS: u64 = 40;
+/// After the tray menu closes, the app it covered needs longer to take the
+/// keyboard back.
+const MENU_SETTLE_DELAY_MS: u64 = 150;
 
 /// Pauses or resumes speech and tells the overlay.
 pub fn toggle_pause(app: &AppHandle) {
@@ -187,11 +190,31 @@ pub fn speak_selection(app: &AppHandle) {
     let Some(request_id) = speech.begin_request_or_toggle_stop() else {
         return;
     };
+    speak_copied_selection(app, speech, request_id, SHORTCUT_SETTLE_DELAY_MS);
+}
 
+/// Speaks the selected text of the app in front, replacing any speech in
+/// progress (the tray menu's "Read selection").
+pub fn read_selection(app: &AppHandle) {
+    let speech = Arc::clone(&app.state::<Arc<TTSManager>>());
+    speech.stop();
+    let Some(request_id) = speech.begin_request_or_toggle_stop() else {
+        return;
+    };
+    speak_copied_selection(app, speech, request_id, MENU_SETTLE_DELAY_MS);
+}
+
+/// Copies the selection after `settle_ms` and speaks it for `request_id`.
+fn speak_copied_selection(
+    app: &AppHandle,
+    speech: Arc<TTSManager>,
+    request_id: u64,
+    settle_ms: u64,
+) {
     speech.initiate_model_load();
     let app_handle = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(SHORTCUT_SETTLE_DELAY_MS));
+        std::thread::sleep(std::time::Duration::from_millis(settle_ms));
         // The window with the selection is still in front.
         let source = crate::source_app::foreground_app_name();
 
@@ -219,10 +242,9 @@ pub fn speak_selection(app: &AppHandle) {
     });
 }
 
-/// Reads `text` taken from `source` without the clipboard (the tray's
-/// selection snapshot), replacing any speech in progress. Shows the same
-/// overlay as the speak shortcut.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// Reads `text` taken from `source` without copying a selection (the tray's
+/// selection snapshot, the clipboard, the last text), replacing any speech
+/// in progress. Shows the same overlay as the speak shortcut.
 pub fn speak_text(app: &AppHandle, text: &str, source: Option<String>) {
     let text = text.trim();
     if text.is_empty() {

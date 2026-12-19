@@ -18,7 +18,7 @@ use crate::managers::playback::{caption_index, SharedTimeline, Timeline, Timelin
 use crate::overlay::{
     emit_overlay_progress, hide_speaking_overlay, show_overlay_caption, show_speaking_overlay,
 };
-use crate::settings::{get_settings, ModelUnloadTimeout};
+use crate::settings::{get_settings, AppSettings, ModelUnloadTimeout};
 use crate::text_normalization::normalize_text_for_tts;
 
 /// The built-in default model.
@@ -68,6 +68,10 @@ struct ActiveSink {
 pub struct TTSManager {
     engine: Arc<Mutex<Option<TtsEngine>>>,
     loaded_model_id: Arc<Mutex<Option<String>>>,
+    /// The voices of the model that loaded last, kept after it unloads.
+    known_voices: Arc<Mutex<Vec<String>>>,
+    /// The text read last, for reading it again.
+    last_text: Mutex<Option<String>>,
     app_handle: AppHandle,
     model_manager: Arc<ModelManager>,
     is_loading: Arc<Mutex<bool>>,
@@ -160,6 +164,8 @@ impl TTSManager {
         Ok(Self {
             engine,
             loaded_model_id,
+            known_voices: Arc::new(Mutex::new(Vec::new())),
+            last_text: Mutex::new(None),
             app_handle: app_handle.clone(),
             model_manager,
             is_loading,
@@ -234,6 +240,7 @@ impl TTSManager {
         let app_handle = self.app_handle.clone();
         let model_manager = Arc::clone(&self.model_manager);
         let loaded_model_id = Arc::clone(&self.loaded_model_id);
+        let known_voices = Arc::clone(&self.known_voices);
         let model_id = selected_model_id(&self.app_handle);
         let espeak_ng_path = self.espeak_ng_path.clone();
         let espeak_ng_data_path = self.espeak_ng_data_path.clone();
@@ -291,6 +298,7 @@ impl TTSManager {
                     info!("Warming up {} pipeline (espeak-ng + ORT)...", model_name);
                     let warmup_voice = loaded.default_voice();
                     let _ = loaded.synthesize("Hello.", &warmup_voice, 1.0);
+                    *known_voices.lock().unwrap() = tidy_voices(loaded.list_voices());
                     *engine.lock().unwrap() = Some(loaded);
                     *loaded_model_id.lock().unwrap() = Some(model_id.clone());
                     None
@@ -322,6 +330,38 @@ impl TTSManager {
 
     pub fn is_model_loaded(&self) -> bool {
         engine_is_loaded(&self.engine)
+    }
+
+    /// Whether a model is loaded, for the tray menu. Unlike
+    /// `is_model_loaded` this stays true while a sentence is synthesized,
+    /// when the engine is out of its slot.
+    pub fn has_loaded_model(&self) -> bool {
+        self.loaded_model_id
+            .lock()
+            .map(|id| id.is_some())
+            .unwrap_or(false)
+    }
+
+    /// The voices of the model that loaded last, sorted. Empty until a model
+    /// has loaded.
+    pub fn known_voices(&self) -> Vec<String> {
+        self.known_voices
+            .lock()
+            .map(|voices| voices.clone())
+            .unwrap_or_default()
+    }
+
+    /// The text read last, even if its reading was stopped.
+    pub fn last_text(&self) -> Option<String> {
+        self.last_text.lock().ok()?.clone()
+    }
+
+    /// Sets the text "Read last text again" reads. Speaking sets it too.
+    pub fn remember_text(&self, text: &str) {
+        if let Ok(mut last_text) = self.last_text.lock() {
+            *last_text = Some(text.to_string());
+        }
+        crate::tray_menu::refresh(&self.app_handle);
     }
 
     /// Returns all available Kokoro voices in sorted order.
@@ -403,6 +443,7 @@ impl TTSManager {
     pub fn speak(&self, text: String, request_id: u64) {
         // Record activity timestamp for idle watcher
         self.last_activity.store(now_ms(), Ordering::Relaxed);
+        self.remember_text(&text);
 
         let engine = Arc::clone(&self.engine);
         let is_loading = Arc::clone(&self.is_loading);
@@ -466,18 +507,7 @@ impl TTSManager {
                 normalized_text.len()
             );
 
-            let resolved_language: Option<String> = if tts_settings.selected_language == "auto" {
-                tauri_plugin_os::locale().map(|l| l.replace('_', "-"))
-            } else {
-                Some(tts_settings.selected_language.clone())
-            };
-            let selected_voice_override = tts_settings.selected_kokoro_voice.as_deref();
-            let available_voices = collect_available_voices(&engine);
-            let selected_voice = select_kokoro_voice_for_text(
-                resolved_language.as_deref(),
-                selected_voice_override,
-                &available_voices,
-            );
+            let selected_voice = resolve_voice(&tts_settings, &collect_available_voices(&engine));
 
             let chunks = split_for_playback(&normalized_text, sentence_language(&selected_voice));
             if chunks.is_empty() {
@@ -570,6 +600,7 @@ impl TTSManager {
                 return;
             }
             lifecycle_state.store(TtsLifecycleState::Speaking as u8, Ordering::SeqCst);
+            crate::tray_menu::refresh(&app_handle);
             let first_caption = current_caption(&timeline.lock());
             show_speaking_overlay(&app_handle, Some(first_caption.clone()));
             crate::shortcut::register_play_pause_shortcut(&app_handle);
@@ -726,6 +757,7 @@ impl TTSManager {
 
     fn set_lifecycle_state(&self, state: TtsLifecycleState) {
         self.lifecycle_state.store(state as u8, Ordering::SeqCst);
+        crate::tray_menu::refresh(&self.app_handle);
     }
 
     fn transition_to_idle_and_stop_sink(&self) {
@@ -1003,6 +1035,11 @@ fn collect_available_voices(engine: &Arc<Mutex<Option<TtsEngine>>>) -> Vec<Strin
     }
     drop(guard);
 
+    tidy_voices(voices)
+}
+
+/// Sorts voice names and drops duplicates and blank ones.
+fn tidy_voices(mut voices: Vec<String>) -> Vec<String> {
     voices.sort_unstable();
     voices.dedup();
     voices.retain(|voice| !voice.trim().is_empty());
@@ -1090,14 +1127,32 @@ fn set_idle_and_cleanup_for_request(
     true
 }
 
-/// Hides the overlay and releases the play/pause shortcut, however speech ends.
+/// Hides the overlay, releases the play/pause shortcut and updates the tray
+/// menu, however speech ends.
 fn end_speech_ui(app_handle: &AppHandle) {
     hide_speaking_overlay(app_handle);
     crate::shortcut::unregister_play_pause_shortcut(app_handle);
+    crate::tray_menu::refresh(app_handle);
 }
 
 fn clear_active_request_if_owned(active_request: &Arc<AtomicU64>, request_id: u64) {
     let _ = active_request.compare_exchange(request_id, 0, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+/// The voice that reads with these settings: the chosen voice when
+/// `available_voices` has it, else the default voice for the chosen language
+/// (the system's when that is "auto").
+pub fn resolve_voice(settings: &AppSettings, available_voices: &[String]) -> String {
+    let language = if settings.selected_language == "auto" {
+        tauri_plugin_os::locale().map(|locale| locale.replace('_', "-"))
+    } else {
+        Some(settings.selected_language.clone())
+    };
+    select_kokoro_voice_for_text(
+        language.as_deref(),
+        settings.selected_kokoro_voice.as_deref(),
+        available_voices,
+    )
 }
 
 fn select_kokoro_voice_for_text(
