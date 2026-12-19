@@ -170,8 +170,6 @@ pub struct AppSettings {
     pub start_hidden: bool,
     #[serde(default = "default_autostart_enabled")]
     pub autostart_enabled: bool,
-    #[serde(default = "default_update_checks_enabled")]
-    pub update_checks_enabled: bool,
     #[serde(default = "default_model")]
     pub selected_model: String,
     #[serde(default)]
@@ -190,14 +188,12 @@ pub struct AppSettings {
     pub history_limit: usize,
     #[serde(default = "default_history_retention_period")]
     pub history_retention_period: HistoryRetentionPeriod,
-    #[serde(default = "default_show_tray_icon")]
-    pub show_tray_icon: bool,
+    /// Off: nothing read is saved to disk, and turning it off deletes what
+    /// was saved.
+    #[serde(default = "default_history_enabled")]
+    pub history_enabled: bool,
     #[serde(default = "default_tts_speed")]
     pub tts_speed: f32,
-    /// Watch other apps' text selection so the tray icon can read it in one
-    /// click (Windows only).
-    #[serde(default = "default_watch_selection")]
-    pub watch_selection: bool,
 }
 
 fn default_model() -> String {
@@ -209,12 +205,6 @@ fn default_start_hidden() -> bool {
 }
 
 fn default_autostart_enabled() -> bool {
-    false
-}
-
-fn default_update_checks_enabled() -> bool {
-    // Off: Parrot Tempo has no release feed of its own yet, and the upstream
-    // Parrot feed must never be offered as an update to this fork.
     false
 }
 
@@ -241,16 +231,12 @@ fn default_history_retention_period() -> HistoryRetentionPeriod {
     HistoryRetentionPeriod::PreserveLimit
 }
 
-fn default_show_tray_icon() -> bool {
+fn default_history_enabled() -> bool {
     true
 }
 
 fn default_tts_speed() -> f32 {
     1.0
-}
-
-fn default_watch_selection() -> bool {
-    true
 }
 
 pub const SETTINGS_STORE_PATH: &str = "settings_store.json";
@@ -301,7 +287,6 @@ pub fn get_default_settings() -> AppSettings {
         bindings,
         start_hidden: default_start_hidden(),
         autostart_enabled: default_autostart_enabled(),
-        update_checks_enabled: default_update_checks_enabled(),
         selected_model: "".to_string(),
         selected_output_device: None,
         selected_language: "auto".to_string(),
@@ -311,9 +296,8 @@ pub fn get_default_settings() -> AppSettings {
         model_unload_timeout: ModelUnloadTimeout::Never,
         history_limit: default_history_limit(),
         history_retention_period: default_history_retention_period(),
-        show_tray_icon: default_show_tray_icon(),
+        history_enabled: default_history_enabled(),
         tts_speed: default_tts_speed(),
-        watch_selection: default_watch_selection(),
     }
 }
 
@@ -543,6 +527,34 @@ mod tests {
         stored["tts_shorten_first_chunk"] = serde_json::json!(false);
         let (_, repaired) = parse_settings(&stored);
         assert!(!repaired);
+    }
+
+    /// The tray icon, selection watching and update checks are no longer
+    /// settings. A file from a version that had them, with the tray icon
+    /// hidden, loads as it is and the old values have no effect.
+    #[test]
+    fn retired_settings_in_an_old_file_are_ignored() {
+        let mut stored = stored_defaults();
+        stored["show_tray_icon"] = serde_json::json!(false);
+        stored["watch_selection"] = serde_json::json!(false);
+        stored["update_checks_enabled"] = serde_json::json!(true);
+        stored["tts_speed"] = serde_json::json!(1.5);
+        let (settings, repaired) = parse_settings(&stored);
+        assert!(!repaired);
+        assert_eq!(settings.tts_speed, 1.5);
+        let current = to_object(&settings);
+        for retired in ["show_tray_icon", "watch_selection", "update_checks_enabled"] {
+            assert!(!current.contains_key(retired), "{retired}");
+        }
+    }
+
+    #[test]
+    fn history_is_on_unless_turned_off() {
+        let mut stored = stored_defaults();
+        stored.as_object_mut().unwrap().remove("history_enabled");
+        assert!(parse_settings(&stored).0.history_enabled);
+        stored["history_enabled"] = serde_json::json!(false);
+        assert!(!parse_settings(&stored).0.history_enabled);
     }
 
     #[test]

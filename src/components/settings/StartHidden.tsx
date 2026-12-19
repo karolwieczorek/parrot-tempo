@@ -14,8 +14,8 @@ export const StartHidden: React.FC = React.memo(() => {
       checked={startHidden}
       onChange={(enabled) => updateSetting("start_hidden", enabled)}
       isUpdating={isUpdating("start_hidden")}
-      label={t("settings.advanced.startHidden.label")}
-      description={t("settings.advanced.startHidden.description")}
+      label={t("settings.general.startHidden.label")}
+      description={t("settings.general.startHidden.description")}
       tooltipPosition="bottom"
     />
   );

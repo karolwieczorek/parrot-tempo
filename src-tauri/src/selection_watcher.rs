@@ -12,7 +12,6 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -78,21 +77,18 @@ enum Command {
 /// Handle to the watcher thread, kept in Tauri's state.
 pub struct SelectionWatcher {
     tx: Sender<Command>,
-    enabled: Arc<AtomicBool>,
 }
 
 impl SelectionWatcher {
     /// Starts the watcher thread. The tray icon must already be managed.
-    pub fn start(app: &AppHandle, enabled: bool) -> Self {
+    pub fn start(app: &AppHandle) -> Self {
         let (tx, rx) = mpsc::channel();
-        let enabled = Arc::new(AtomicBool::new(enabled));
         let app = app.clone();
-        let thread_enabled = Arc::clone(&enabled);
         std::thread::Builder::new()
             .name("selection-watcher".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut watcher = Watcher::new(app, thread_enabled);
+                    let mut watcher = Watcher::new(app);
                     watcher.update_tray();
                     loop {
                         match rx.recv_timeout(POLL_INTERVAL) {
@@ -115,11 +111,7 @@ impl SelectionWatcher {
                 }
             })
             .expect("failed to start the selection watcher");
-        Self { tx, enabled }
-    }
-
-    pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Relaxed);
+        Self { tx }
     }
 
     pub fn pointer_entered(&self) {
@@ -161,7 +153,6 @@ impl Selection {
 
 struct Watcher {
     app: AppHandle,
-    enabled: Arc<AtomicBool>,
     uia: Option<Uia>,
     /// The selection the last poll saw.
     live: Option<Selection>,
@@ -182,7 +173,7 @@ struct Watcher {
 }
 
 impl Watcher {
-    fn new(app: AppHandle, enabled: Arc<AtomicBool>) -> Self {
+    fn new(app: AppHandle) -> Self {
         let uia = match Uia::new() {
             Ok(uia) => Some(uia),
             Err(e) => {
@@ -192,7 +183,6 @@ impl Watcher {
         };
         Self {
             app,
-            enabled,
             uia,
             live: None,
             hover: None,
@@ -218,12 +208,6 @@ impl Watcher {
         let foreground = foreground_window_to_watch();
         if let Some((window, _)) = foreground {
             self.last_window = Some(window);
-        }
-        if !self.enabled.load(Ordering::Relaxed) {
-            self.live = None;
-            self.hover = None;
-            self.empty_in = None;
-            return;
         }
         let Some(uia) = &self.uia else {
             return;

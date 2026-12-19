@@ -14,8 +14,8 @@ export const AutostartToggle: React.FC = React.memo(() => {
       checked={autostartEnabled}
       onChange={(enabled) => updateSetting("autostart_enabled", enabled)}
       isUpdating={isUpdating("autostart_enabled")}
-      label={t("settings.advanced.autostart.label")}
-      description={t("settings.advanced.autostart.description")}
+      label={t("settings.general.autostart.label")}
+      description={t("settings.general.autostart.description")}
     />
   );
 });

@@ -16,8 +16,9 @@ export const ShowOverlay: React.FC = React.memo(() => {
         updateSetting("overlay_position", enabled ? "bottom" : "none")
       }
       isUpdating={isUpdating("overlay_position")}
-      label={t("settings.advanced.overlay.label")}
-      description={t("settings.advanced.overlay.description")}
+      label={t("settings.general.overlay.label")}
+      description={t("settings.general.overlay.description")}
+      subtitle={t("settings.general.overlay.subtitle")}
       tooltipPosition="bottom"
     />
   );

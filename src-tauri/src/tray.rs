@@ -1,7 +1,5 @@
 use crate::managers::tts::ReadingPhase;
-use crate::settings;
 use crate::tray_menu;
-use log::{error, info};
 use tauri::image::Image;
 use tauri::tray::TrayIcon;
 use tauri::{AppHandle, Manager, Theme};
@@ -163,18 +161,6 @@ pub fn icon_path_for(kind: TrayIconKind, large: bool) -> &'static str {
     }
 }
 
-/// Turns selection watching on or off from the settings: it runs only while
-/// both the setting and the tray icon are on.
-pub fn sync_selection_watching(app: &AppHandle) {
-    #[cfg(windows)]
-    if let Some(watcher) = app.try_state::<crate::selection_watcher::SelectionWatcher>() {
-        let settings = settings::get_settings(app);
-        watcher.set_enabled(settings.watch_selection && settings.show_tray_icon);
-    }
-    #[cfg(not(windows))]
-    let _ = app;
-}
-
 pub fn change_tray_icon(app: &AppHandle) {
     // On Windows the selection watcher owns the icon (the same for both
     // themes), so only the menu's icons need their other color.
@@ -200,16 +186,6 @@ pub fn change_tray_icon(app: &AppHandle) {
     ));
 
     tray_menu::refresh(app);
-}
-
-pub fn set_tray_visibility(app: &AppHandle, visible: bool) {
-    let tray = app.state::<TrayIcon>();
-    if let Err(e) = tray.set_visible(visible) {
-        error!("Failed to set tray visibility: {}", e);
-    } else {
-        info!("Tray visibility set to: {}", visible);
-    }
-    sync_selection_watching(app);
 }
 
 #[cfg(test)]

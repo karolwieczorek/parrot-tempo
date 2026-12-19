@@ -52,8 +52,6 @@ const settingUpdaters: {
   start_hidden: (value) => commands.changeStartHiddenSetting(value as boolean),
   autostart_enabled: (value) =>
     commands.changeAutostartSetting(value as boolean),
-  update_checks_enabled: (value) =>
-    commands.changeUpdateChecksSetting(value as boolean),
   selected_output_device: (value) =>
     commands.setSelectedOutputDevice(
       (value as string) === "Default" || value === null
@@ -71,9 +69,12 @@ const settingUpdaters: {
   model_unload_timeout: (value) =>
     commands.changeModelUnloadTimeoutSetting(value as string),
   history_limit: (value) => commands.updateHistoryLimit(value as number),
+  // Throws when the backend refuses, so the switch goes back.
+  history_enabled: async (value) => {
+    const result = await commands.setHistoryEnabled(value as boolean);
+    if (result.status === "error") throw new Error(result.error);
+  },
   log_level: (value) => commands.setLogLevel(value as LogLevel),
-  show_tray_icon: (value) =>
-    commands.changeShowTrayIconSetting(value as boolean),
   tts_speed: (value) => commands.changeTtsSpeedSetting(value as number),
 };
 

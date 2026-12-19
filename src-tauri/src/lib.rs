@@ -267,13 +267,7 @@ fn initialize_core_logic(
     tray_menu::init(app_handle);
 
     #[cfg(windows)]
-    {
-        let settings = settings::get_settings(app_handle);
-        app_handle.manage(selection_watcher::SelectionWatcher::start(
-            app_handle,
-            settings.watch_selection && settings.show_tray_icon,
-        ));
-    }
+    app_handle.manage(selection_watcher::SelectionWatcher::start(app_handle));
 
     // Refresh the tray menu when the model loads or unloads: "Unload voice
     // model" follows it, and a loaded model says which voices it has.
@@ -281,12 +275,6 @@ fn initialize_core_logic(
     app_handle.listen("model-state-changed", move |_| {
         tray_menu::refresh(&app_handle_for_listener);
     });
-
-    // Apply show_tray_icon setting
-    let settings = settings::get_settings(app_handle);
-    if !settings.show_tray_icon {
-        tray::set_tray_visibility(app_handle, false);
-    }
 
     // Get the autostart manager and configure based on user setting
     let autostart_manager = app_handle.autolaunch();
@@ -321,10 +309,7 @@ pub fn run() {
         shortcut::change_model_unload_timeout_setting,
         shortcut::suspend_binding,
         shortcut::resume_binding,
-        shortcut::change_update_checks_setting,
-        shortcut::change_show_tray_icon_setting,
         shortcut::change_tts_speed_setting,
-        shortcut::change_watch_selection_setting,
         commands::cancel_operation,
         commands::get_app_dir_path,
         commands::get_app_settings,
@@ -359,6 +344,7 @@ pub fn run() {
         commands::history::delete_history_entry,
         commands::history::update_history_limit,
         commands::history::update_history_retention_period,
+        commands::history::set_history_enabled,
     ]);
 
     #[cfg(debug_assertions)] // <- Only export on non-release builds
@@ -442,12 +428,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                let settings = get_settings(window.app_handle());
-                // If the tray icon is hidden, quit the app instead of hiding to tray
-                if !settings.show_tray_icon {
-                    window.app_handle().exit(0);
-                    return;
-                }
+                // The tray icon is always there, so closing hides to it.
                 api.prevent_close();
                 let _res = window.hide();
                 #[cfg(target_os = "macos")]

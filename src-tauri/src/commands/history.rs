@@ -1,6 +1,6 @@
 use crate::managers::history::{HistoryEntry, HistoryManager};
 use std::sync::Arc;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
 #[specta::specta]
@@ -96,6 +96,32 @@ pub async fn update_history_retention_period(
     history_manager
         .cleanup_old_entries()
         .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+/// Turns history on or off. Turning it off deletes every saved entry and its
+/// audio file; while it is off nothing read is saved to disk.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_history_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut settings = crate::settings::get_settings(&app);
+    settings.history_enabled = enabled;
+    // Off is stored before deleting, so a reading that ends meanwhile isn't saved.
+    crate::settings::write_settings(&app, settings);
+
+    // Without a history database there is nothing to delete.
+    let history_manager = app.try_state::<Arc<HistoryManager>>();
+    if let Some(history_manager) = history_manager.filter(|_| !enabled) {
+        if let Err(e) = history_manager.delete_all() {
+            // History stays on when its entries couldn't be deleted, so the
+            // switch never says "off" while entries are still on disk.
+            let mut settings = crate::settings::get_settings(&app);
+            settings.history_enabled = true;
+            crate::settings::write_settings(&app, settings);
+            return Err(e.to_string());
+        }
+    }
 
     Ok(())
 }

@@ -8,6 +8,14 @@ import { SettingContainer } from "../../ui/SettingContainer";
 import { Button } from "../../ui/Button";
 import { DirectorySetting } from "../DirectorySetting";
 
+const SOURCE_REPO = "github.com/karolwieczorek/parrot-tempo";
+
+// The projects Parrot Tempo is built on, nearest first.
+const ACKNOWLEDGMENTS = [
+  { id: "parrot", url: "https://github.com/rishiskhare/parrot" },
+  { id: "handy", url: "https://github.com/cjpais/Handy" },
+] as const;
+
 export const AboutSettings: React.FC = () => {
   const { t } = useTranslation();
   const [version, setVersion] = useState("");
@@ -39,11 +47,12 @@ export const AboutSettings: React.FC = () => {
         <SettingContainer
           title={t("settings.about.sourceCode.title")}
           description={t("settings.about.sourceCode.description")}
+          subtitle={SOURCE_REPO}
         >
           <Button
             variant="primary"
             size="md"
-            onClick={() => openUrl("https://github.com/rishiskhare/parrot")}
+            onClick={() => openUrl(`https://${SOURCE_REPO}`)}
           >
             {t("settings.about.sourceCode.button")}
           </Button>
@@ -64,15 +73,17 @@ export const AboutSettings: React.FC = () => {
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.about.acknowledgments.title")}>
-        <SettingContainer
-          title={t("settings.about.acknowledgments.handy.title")}
-          description={t("settings.about.acknowledgments.handy.description")}
-          layout="stacked"
-        >
-          <div className="text-sm text-mid-gray">
-            {t("settings.about.acknowledgments.handy.details")}
-          </div>
-        </SettingContainer>
+        {ACKNOWLEDGMENTS.map(({ id, url }) => (
+          <SettingContainer
+            key={id}
+            title={t(`settings.about.acknowledgments.${id}.title`)}
+            subtitle={t(`settings.about.acknowledgments.${id}.description`)}
+          >
+            <Button variant="secondary" size="md" onClick={() => openUrl(url)}>
+              {t("settings.about.acknowledgments.button")}
+            </Button>
+          </SettingContainer>
+        ))}
       </SettingsGroup>
     </div>
   );

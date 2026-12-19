@@ -99,7 +99,7 @@ Parrot follows a clean architecture pattern:
 
 1. **Search existing issues** at [github.com/rishiskhare/parrot/issues](https://github.com/rishiskhare/parrot/issues)
 2. **Try the latest release** to see if the issue has been fixed
-3. **Set Log Level to Debug** in Settings → Advanced, reproduce the issue, and find the log file under Log Directory in Settings → About
+3. **Set Log Level to Debug** in Settings → General, reproduce the issue, and find the log file under Log Directory in Settings → About
 
 ### Submitting a Bug Report
 

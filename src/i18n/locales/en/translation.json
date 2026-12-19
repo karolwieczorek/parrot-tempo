@@ -1,8 +1,8 @@
 {
   "sidebar": {
     "general": "General",
+    "shortcuts": "Shortcuts",
     "models": "Models",
-    "advanced": "Advanced",
     "history": "History",
     "about": "About"
   },
@@ -74,7 +74,41 @@
       }
     },
     "general": {
-      "title": "General",
+      "groups": {
+        "speech": "Speech",
+        "app": "App"
+      },
+      "ttsSpeed": {
+        "title": "Speech Speed",
+        "description": "Playback speed for text-to-speech output."
+      },
+      "overlay": {
+        "label": "Show Overlay",
+        "subtitle": "The pill player while reading",
+        "description": "Show the text being read in a bar at the bottom of the screen. Off by default on Linux, where some compositors give the overlay keyboard focus."
+      },
+      "startHidden": {
+        "label": "Start Hidden",
+        "description": "Launch to system tray without opening the window."
+      },
+      "autostart": {
+        "label": "Launch on Startup",
+        "description": "Automatically start Parrot when you log in to your computer."
+      },
+      "modelUnload": {
+        "title": "Unload Model",
+        "description": "Automatically free GPU/CPU memory when the model hasn't been used for the specified time",
+        "options": {
+          "never": "Never",
+          "immediately": "Immediately",
+          "min2": "After 2 minutes",
+          "min5": "After 5 minutes",
+          "min10": "After 10 minutes",
+          "min15": "After 15 minutes",
+          "hour1": "After 1 hour",
+          "sec5": "After 5 seconds (Debug)"
+        }
+      },
       "shortcut": {
         "pressKeys": "Press keys...",
         "bindings": {
@@ -99,8 +133,11 @@
         "auto": "Use System Language"
       }
     },
+    "shortcuts": {
+      "title": "Shortcuts"
+    },
     "models": {
-      "title": "TTS Models",
+      "title": "Voice models",
       "description": "Select a text-to-speech model or download additional models.",
       "yourModels": "Downloaded Models",
       "availableModels": "Available to Download",
@@ -117,62 +154,33 @@
         "loading": "Loading..."
       }
     },
-    "advanced": {
-      "groups": {
-        "app": "App",
-        "speech": "Speech",
-        "history": "History"
-      },
-      "ttsSpeed": {
-        "title": "Speech Speed",
-        "description": "Playback speed for text-to-speech output."
-      },
-      "startHidden": {
-        "label": "Start Hidden",
-        "description": "Launch to system tray without opening the window."
-      },
-      "autostart": {
-        "label": "Launch on Startup",
-        "description": "Automatically start Parrot when you log in to your computer."
-      },
-      "showTrayIcon": {
-        "label": "Show Tray Icon",
-        "description": "Display the Parrot icon in the system tray."
-      },
-      "overlay": {
-        "label": "Show Overlay",
-        "description": "Show the text being read in a bar at the bottom of the screen. Off by default on Linux, where some compositors give the overlay keyboard focus."
-      },
-      "modelUnload": {
-        "title": "Unload Model",
-        "description": "Automatically free GPU/CPU memory when the model hasn't been used for the specified time",
-        "options": {
-          "never": "Never",
-          "immediately": "Immediately",
-          "min2": "After 2 minutes",
-          "min5": "After 5 minutes",
-          "min10": "After 10 minutes",
-          "min15": "After 15 minutes",
-          "hour1": "After 1 hour",
-          "sec5": "After 5 seconds (Debug)"
-        }
-      },
-      "historyRetention": {
+    "history": {
+      "title": "History",
+      "openFolder": "Open Audio Folder",
+      "keep": {
         "title": "Keep History",
-        "description": "How much history to keep. Saved entries are always kept.",
+        "tooltip": "How much history to keep. Saved entries are always kept.",
+        "saves": "Saves the text and audio of each reading.",
+        "off": "Off: deletes all history, saves nothing.",
         "keepLast": "Last {{count}} entries",
         "keepLast_one": "Last {{count}} entry",
         "days3": "3 days",
         "weeks2": "2 weeks",
         "months3": "3 months",
         "forever": "Forever"
-      }
-    },
-    "history": {
-      "title": "History",
-      "openFolder": "Open Audio Folder",
+      },
+      "turnOff": {
+        "title": "Turn off history?",
+        "message": "This deletes {{count}} saved readings and their audio files. From now on, nothing you read is saved.",
+        "message_one": "This deletes {{count}} saved reading and its audio file. From now on, nothing you read is saved.",
+        "message_zero": "There are no saved readings to delete. From now on, nothing you read is saved.",
+        "cancel": "Cancel",
+        "confirm": "Delete and turn off",
+        "failed": "Couldn't turn off history. Please try again."
+      },
       "loading": "Loading history...",
       "empty": "No spoken text yet. Use the shortcut to start speaking!",
+      "off": "History is off. Nothing you read is saved.",
       "unavailable": "Speech history couldn't be opened. Speaking still works; see the log for details.",
       "copyToClipboard": "Copy text to clipboard",
       "save": "Save entry",
@@ -188,10 +196,6 @@
       "logLevel": {
         "title": "Log Level",
         "description": "Set the verbosity of logging"
-      },
-      "updateChecks": {
-        "label": "Check for Updates",
-        "description": "Automatically check for new versions of Parrot"
       }
     },
     "about": {
@@ -211,24 +215,17 @@
       },
       "acknowledgments": {
         "title": "Acknowledgments",
+        "button": "View on GitHub",
+        "parrot": {
+          "title": "Parrot",
+          "description": "Parrot Tempo is a fork of Parrot by Rishi Khare."
+        },
         "handy": {
           "title": "Handy",
-          "description": "The original project that Parrot was forked from",
-          "details": "Parrot is a fork of Handy by CJ Pais. Thanks for building the foundation that made Parrot possible."
+          "description": "Parrot is a fork of Handy by CJ Pais."
         }
       }
     }
-  },
-  "footer": {
-    "checkingUpdates": "Checking for updates...",
-    "updateAvailableShort": "Update available",
-    "upToDate": "Up to date",
-    "updateCheckingDisabled": "Update Checking Disabled",
-    "downloading": "Downloading... {{progress}}%",
-    "installing": "Installing...",
-    "preparing": "Preparing...",
-    "checkForUpdates": "Check for updates",
-    "updateFailed": "Update failed. Please try again."
   },
   "common": {
     "selectOption": "Select an option...",

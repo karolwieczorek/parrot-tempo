@@ -5,7 +5,7 @@ use rusqlite_migration::{Migrations, M};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -132,13 +132,18 @@ impl HistoryManager {
         Ok(Connection::open(&self.db_path)?)
     }
 
-    /// Save synthesized speech to history (both database and WAV file)
+    /// Save synthesized speech to history (both database and WAV file).
+    /// Saves nothing while history is turned off.
     pub fn save_synthesis(
         &self,
         audio_samples: Vec<f32>,
         text: String,
         sample_rate: u32,
     ) -> Result<()> {
+        if !crate::settings::get_settings(&self.app_handle).history_enabled {
+            return Ok(());
+        }
+
         let timestamp = unix_now();
         let file_name = format!("parrot-{}.wav", timestamp);
 
@@ -294,6 +299,46 @@ impl HistoryManager {
         }
 
         Ok(())
+    }
+
+    /// Deletes every entry, starred ones too, and their audio files. Returns
+    /// how many entries were deleted.
+    pub fn delete_all(&self) -> Result<usize> {
+        let conn = self.get_connection()?;
+        let deleted = Self::delete_all_with_conn(&conn, &self.audio_dir)?;
+        info!("Deleted all {} history entries", deleted);
+
+        if let Err(e) = self.app_handle.emit("history-updated", ()) {
+            error!("Failed to emit history-updated event: {}", e);
+        }
+
+        Ok(deleted)
+    }
+
+    fn delete_all_with_conn(conn: &Connection, audio_dir: &Path) -> Result<usize> {
+        let mut stmt = conn.prepare("SELECT file_name FROM transcription_history")?;
+        let file_names = stmt
+            .query_map([], |row| row.get::<_, String>("file_name"))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+
+        for file_name in &file_names {
+            let file_path = audio_dir.join(file_name);
+            if file_path.exists() {
+                if let Err(e) = fs::remove_file(&file_path) {
+                    error!("Failed to delete audio file {}: {}", file_name, e);
+                }
+            }
+        }
+
+        let deleted = conn.execute("DELETE FROM transcription_history", [])?;
+        // Deleted rows stay readable in the file's free pages until the
+        // database is rebuilt.
+        if let Err(e) = conn.execute_batch("VACUUM") {
+            warn!("Couldn't compact the history database: {}", e);
+        }
+
+        Ok(deleted)
     }
 
     pub async fn get_history_entries(&self) -> Result<Vec<HistoryEntry>> {
@@ -490,5 +535,53 @@ mod tests {
 
         assert_eq!(entry.timestamp, 200);
         assert_eq!(entry.text, "second");
+    }
+
+    #[test]
+    fn delete_all_removes_every_entry_and_its_audio_file() {
+        let conn = setup_conn();
+        let audio_dir = std::env::temp_dir().join(format!(
+            "parrot-history-test-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
+        fs::create_dir_all(&audio_dir).expect("create audio dir");
+
+        insert_entry(&conn, 100, "first");
+        insert_entry(&conn, 200, "second");
+        insert_entry(&conn, 300, "audio file already gone");
+        conn.execute(
+            "UPDATE transcription_history SET saved = 1 WHERE timestamp = 200",
+            [],
+        )
+        .expect("star an entry");
+        fs::write(audio_dir.join("parrot-100.wav"), b"audio").expect("write audio");
+        fs::write(audio_dir.join("parrot-200.wav"), b"audio").expect("write audio");
+        // Not part of the history, so it stays.
+        fs::write(audio_dir.join("other.txt"), b"keep").expect("write other file");
+
+        let deleted =
+            HistoryManager::delete_all_with_conn(&conn, &audio_dir).expect("delete all history");
+
+        assert_eq!(deleted, 3);
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transcription_history", [], |row| {
+                row.get(0)
+            })
+            .expect("count entries");
+        assert_eq!(left, 0);
+        assert!(!audio_dir.join("parrot-100.wav").exists());
+        assert!(!audio_dir.join("parrot-200.wav").exists());
+        assert!(audio_dir.join("other.txt").exists());
+
+        fs::remove_dir_all(&audio_dir).expect("remove audio dir");
+    }
+
+    #[test]
+    fn delete_all_on_empty_history_deletes_nothing() {
+        let conn = setup_conn();
+        let deleted = HistoryManager::delete_all_with_conn(&conn, Path::new("no-such-dir"))
+            .expect("delete all history");
+        assert_eq!(deleted, 0);
     }
 }

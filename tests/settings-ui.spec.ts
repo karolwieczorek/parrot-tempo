@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { mockTauri, invokeCalls } from "./tauri-mock";
 
-const sections = ["General", "Models", "Advanced", "History", "About"];
+const sections = ["General", "Shortcuts", "Models", "History", "About"];
 
 test.describe("Settings UI (mocked Tauri backend)", () => {
   test.beforeEach(async ({ page }) => {
@@ -36,5 +36,58 @@ test.describe("Settings UI (mocked Tauri backend)", () => {
       await expect(page.locator("#root")).not.toBeEmpty();
     }
     expect(errors).toEqual([]);
+  });
+
+  test("the sidebar lists the tabs in order, without Advanced", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("sidebar-tab")).toHaveText(sections);
+  });
+
+  test("General holds the settings that were on Advanced", async ({ page }) => {
+    await page.goto("/");
+    for (const setting of [
+      "Speech Speed",
+      "Show Overlay",
+      "Output Device",
+      "Start Hidden",
+      "Launch on Startup",
+      "Unload Model",
+      "Log Level",
+    ]) {
+      await expect(page.getByText(setting, { exact: true })).toBeVisible();
+    }
+    await expect(page.getByText("The pill player while reading")).toBeVisible();
+    // No longer settings: the tray icon is always shown, update checks are off.
+    await expect(page.getByText("Show Tray Icon")).toHaveCount(0);
+    await expect(page.getByText(/check for updates/i)).toHaveCount(0);
+  });
+
+  test("Shortcuts holds both shortcut controls", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByText("Read Aloud Shortcut")).toHaveCount(0);
+    await page.getByText("Shortcuts", { exact: true }).first().click();
+    await expect(page.getByText("Read Aloud Shortcut")).toBeVisible();
+    await expect(page.getByText("Play/Pause Shortcut")).toBeVisible();
+  });
+
+  test("About links to this fork and credits Parrot and Handy", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByText("About", { exact: true }).first().click();
+    await expect(
+      page.getByText("github.com/karolwieczorek/parrot-tempo"),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Parrot Tempo is a fork of Parrot by Rishi Khare."),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Parrot is a fork of Handy by CJ Pais."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "View on GitHub" }),
+    ).toHaveCount(3);
   });
 });

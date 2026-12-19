@@ -1,14 +1,20 @@
 import React from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { Cog, History, Info, Cpu, Lightbulb } from "lucide-react";
-import ParrotTextLogo from "./icons/ParrotTextLogo";
-import ParrotIcon from "./icons/ParrotIcon";
+import {
+  Cpu,
+  History,
+  Info,
+  Keyboard,
+  Lightbulb,
+  SlidersHorizontal,
+} from "lucide-react";
+import ParrotTempoLogo from "./icons/ParrotTempoLogo";
 import { useSettings } from "../hooks/useSettings";
 import { useOsType } from "../hooks/useOsType";
 import { formatKeyCombination, type OSType } from "../lib/utils/keyboard";
 import {
   GeneralSettings,
-  AdvancedSettings,
+  ShortcutsSettings,
   HistorySettings,
   AboutSettings,
   ModelsSettings,
@@ -56,18 +62,18 @@ interface SectionConfig {
 export const SECTIONS_CONFIG = {
   general: {
     labelKey: "sidebar.general",
-    icon: ParrotIcon,
+    icon: SlidersHorizontal,
     component: GeneralSettings,
+  },
+  shortcuts: {
+    labelKey: "sidebar.shortcuts",
+    icon: Keyboard,
+    component: ShortcutsSettings,
   },
   models: {
     labelKey: "sidebar.models",
     icon: Cpu,
     component: ModelsSettings,
-  },
-  advanced: {
-    labelKey: "sidebar.advanced",
-    icon: Cog,
-    component: AdvancedSettings,
   },
   history: {
     labelKey: "sidebar.history",
@@ -101,7 +107,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <div className="flex flex-col w-40 h-full border-e border-mid-gray/20 items-center px-2">
-      <ParrotTextLogo width={120} className="m-4" />
+      <ParrotTempoLogo className="my-4" />
       <div className="flex flex-col w-full items-center gap-1 pt-2 border-t border-mid-gray/20">
         {availableSections.map((section) => {
           const Icon = section.icon;
@@ -110,6 +116,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           return (
             <div
               key={section.id}
+              data-testid="sidebar-tab"
               className={`flex gap-2 items-center p-2 w-full rounded-lg cursor-pointer transition-colors ${
                 isActive
                   ? "bg-logo-primary/80"

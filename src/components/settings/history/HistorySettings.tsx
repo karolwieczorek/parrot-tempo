@@ -10,10 +10,14 @@ import { toast } from "sonner";
 import { commands, type HistoryEntry } from "@/bindings";
 import { formatDateTime } from "@/utils/dateFormat";
 import { useOsType } from "@/hooks/useOsType";
+import { useSettings } from "@/hooks/useSettings";
+import { KeepHistory } from "./KeepHistory";
 
 export const HistorySettings: React.FC = () => {
   const { t } = useTranslation();
   const osType = useOsType();
+  const { getSetting } = useSettings();
+  const historyEnabled = getSetting("history_enabled") ?? true;
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   // True when the backend couldn't open the history database.
@@ -146,29 +150,34 @@ export const HistorySettings: React.FC = () => {
           )}
         </div>
         <div className="bg-background border border-mid-gray/20 rounded-lg overflow-visible">
-          {isEmpty ? (
-            <div className="px-4 py-3 text-center text-text/60">
-              {loading
-                ? t("settings.history.loading")
-                : unavailable
-                  ? t("settings.history.unavailable")
-                  : t("settings.history.empty")}
-            </div>
-          ) : (
-            <div className="divide-y divide-mid-gray/20">
-              {historyEntries.map((entry) => (
-                <HistoryEntryComponent
-                  key={entry.id}
-                  entry={entry}
-                  onToggleSaved={() => toggleSaved(entry.id)}
-                  onCopyText={() => copyToClipboard(entry.text)}
-                  getAudioUrl={getAudioUrl}
-                  deleteAudio={deleteAudioEntry}
-                />
-              ))}
-            </div>
-          )}
+          <KeepHistory entryCount={historyEntries.length} />
         </div>
+      </div>
+      <div className="bg-background border border-mid-gray/20 rounded-lg overflow-visible">
+        {isEmpty ? (
+          <div className="px-4 py-3 text-center text-text/60">
+            {loading
+              ? t("settings.history.loading")
+              : unavailable
+                ? t("settings.history.unavailable")
+                : historyEnabled
+                  ? t("settings.history.empty")
+                  : t("settings.history.off")}
+          </div>
+        ) : (
+          <div className="divide-y divide-mid-gray/20">
+            {historyEntries.map((entry) => (
+              <HistoryEntryComponent
+                key={entry.id}
+                entry={entry}
+                onToggleSaved={() => toggleSaved(entry.id)}
+                onCopyText={() => copyToClipboard(entry.text)}
+                getAudioUrl={getAudioUrl}
+                deleteAudio={deleteAudioEntry}
+              />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

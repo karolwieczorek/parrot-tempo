@@ -63,12 +63,19 @@ function Pixels({ pixels }: { pixels: Pixel[] }) {
   ));
 }
 
-/** The overlay's mascot. It blinks while Parrot prepares speech and closes
- * its eyes while speech is paused. `small` is the expanded panel's header size. */
-export function PixelParrot({ small = false }: { small?: boolean }) {
+/** The mascot. In the overlay it blinks while Parrot prepares speech and
+ * closes its eyes while speech is paused; `small` is the expanded panel's
+ * header size. Elsewhere, `className` sizes it and its eyes stay open. */
+export function PixelParrot({
+  small = false,
+  className,
+}: {
+  small?: boolean;
+  className?: string;
+}) {
   return (
     <svg
-      className={small ? "parrot small" : "parrot"}
+      className={className ?? (small ? "parrot small" : "parrot")}
       viewBox="0 0 18 16"
       shapeRendering="crispEdges"
       aria-hidden="true"
@@ -77,7 +84,8 @@ export function PixelParrot({ small = false }: { small?: boolean }) {
       <g className="eye-open">
         <Pixels pixels={EYE_OPEN} />
       </g>
-      <g className="eye-closed">
+      {/* Hidden unless the overlay's stylesheet shows it. */}
+      <g className="eye-closed" visibility="hidden">
         <Pixels pixels={EYE_CLOSED} />
       </g>
     </svg>

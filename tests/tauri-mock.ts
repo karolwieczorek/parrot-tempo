@@ -18,6 +18,7 @@ export const defaultSettings = {
       name: "Read Aloud Shortcut",
     },
   },
+  history_enabled: true,
   history_limit: 3,
   history_retention_period: "preserve_limit",
   log_level: "debug",
@@ -27,10 +28,8 @@ export const defaultSettings = {
   selected_language: "auto",
   selected_model: "kokoro",
   selected_output_device: null,
-  show_tray_icon: true,
   start_hidden: false,
   tts_speed: 1.0,
-  update_checks_enabled: true,
 };
 
 export type InvokeCall = { cmd: string; args: unknown };

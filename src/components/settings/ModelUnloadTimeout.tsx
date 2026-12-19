@@ -12,31 +12,31 @@ export const ModelUnloadTimeoutSetting: React.FC = () => {
   const timeoutOptions = [
     {
       value: "never" as ModelUnloadTimeout,
-      label: t("settings.advanced.modelUnload.options.never"),
+      label: t("settings.general.modelUnload.options.never"),
     },
     {
       value: "immediately" as ModelUnloadTimeout,
-      label: t("settings.advanced.modelUnload.options.immediately"),
+      label: t("settings.general.modelUnload.options.immediately"),
     },
     {
       value: "min_2" as ModelUnloadTimeout,
-      label: t("settings.advanced.modelUnload.options.min2"),
+      label: t("settings.general.modelUnload.options.min2"),
     },
     {
       value: "min_5" as ModelUnloadTimeout,
-      label: t("settings.advanced.modelUnload.options.min5"),
+      label: t("settings.general.modelUnload.options.min5"),
     },
     {
       value: "min_10" as ModelUnloadTimeout,
-      label: t("settings.advanced.modelUnload.options.min10"),
+      label: t("settings.general.modelUnload.options.min10"),
     },
     {
       value: "min_15" as ModelUnloadTimeout,
-      label: t("settings.advanced.modelUnload.options.min15"),
+      label: t("settings.general.modelUnload.options.min15"),
     },
     {
       value: "hour_1" as ModelUnloadTimeout,
-      label: t("settings.advanced.modelUnload.options.hour1"),
+      label: t("settings.general.modelUnload.options.hour1"),
     },
   ];
 
@@ -50,15 +50,15 @@ export const ModelUnloadTimeoutSetting: React.FC = () => {
           ...timeoutOptions,
           {
             value: "sec_5" as ModelUnloadTimeout,
-            label: t("settings.advanced.modelUnload.options.sec5"),
+            label: t("settings.general.modelUnload.options.sec5"),
           },
         ]
       : timeoutOptions;
 
   return (
     <SettingContainer
-      title={t("settings.advanced.modelUnload.title")}
-      description={t("settings.advanced.modelUnload.description")}
+      title={t("settings.general.modelUnload.title")}
+      description={t("settings.general.modelUnload.description")}
     >
       <Dropdown
         options={options}
