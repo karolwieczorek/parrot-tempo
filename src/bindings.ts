@@ -39,6 +39,14 @@ async setBindingEnabled(id: string, enabled: boolean) : Promise<Result<ShortcutB
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The actions whose shortcut is on but doesn't work, because the system or
+ * another app holds its keys. Registering them is tried again first. The
+ * "shortcuts-unavailable" event carries the same list when it changes.
+ */
+async getUnavailableShortcuts() : Promise<string[]> {
+    return await TAURI_INVOKE("get_unavailable_shortcuts");
+},
 async changeStartHiddenSetting(enabled: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_start_hidden_setting", { enabled }) };

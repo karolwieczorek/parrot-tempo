@@ -102,6 +102,40 @@ test.describe("Shortcuts page", () => {
     }
   });
 
+  test("a shortcut whose keys another app holds says it isn't working", async ({
+    page,
+  }) => {
+    await openShortcuts(page, {
+      get_app_settings: settingsWith("play_pause", { enabled: true }),
+      // Stop is listed too, but it has no keys: nothing to warn about.
+      get_unavailable_shortcuts: ["speak", "stop"],
+    });
+    const warning = "Not working: Windows or another app is using these keys.";
+
+    await expect(row(page, "speak")).toHaveAttribute("data-state", "taken");
+    await expect(page.getByTestId("shortcut-taken")).toHaveText([warning]);
+    await expect(keys(page, "speak")).toHaveText("Ctrl + Space");
+    await expect(keys(page, "speak")).toHaveClass(/border-amber-500/);
+    // It is still on, and can be given other keys or switched off.
+    await expect(toggle(page, "speak")).toBeChecked();
+    await expect(toggle(page, "speak")).toBeEnabled();
+
+    await expect(row(page, "play_pause")).toHaveAttribute("data-state", "on");
+    await expect(keys(page, "play_pause")).not.toHaveClass(/border-amber-500/);
+    await expect(row(page, "stop")).toHaveAttribute("data-state", "unset");
+  });
+
+  test("a shortcut that works shows no warning", async ({ page }) => {
+    await openShortcuts(page);
+    await expect(page.getByTestId("shortcut-taken")).toHaveCount(0);
+    await expect(
+      page.getByText("Press again while reading to stop"),
+    ).toBeVisible();
+    expect(
+      (await callsTo(page, "get_unavailable_shortcuts")).length,
+    ).toBeGreaterThan(0);
+  });
+
   test("switching a shortcut on asks the backend and keeps its keys", async ({
     page,
   }) => {

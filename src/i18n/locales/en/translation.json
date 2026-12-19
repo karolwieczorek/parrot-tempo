@@ -123,6 +123,7 @@
       "notSet": "Not set",
       "pressKeys": "Press keys...",
       "needsKeys": "Record keys first",
+      "taken": "Not working: Windows or another app is using these keys.",
       "change": "Change the keys for {{action}}",
       "switch": "{{action}} shortcut",
       "actions": {

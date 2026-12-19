@@ -304,6 +304,15 @@ pub fn set_binding_enabled(
     })
 }
 
+/// The actions whose shortcut is on but doesn't work, because the system or
+/// another app holds its keys. Registering them is tried again first. The
+/// "shortcuts-unavailable" event carries the same list when it changes.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn get_unavailable_shortcuts(app: AppHandle) -> Vec<String> {
+    tauri_impl::unavailable(&app)
+}
+
 /// Releases every shortcut while the user records keys in settings, so the
 /// window sees the keys and no action fires.
 #[tauri::command(async)]

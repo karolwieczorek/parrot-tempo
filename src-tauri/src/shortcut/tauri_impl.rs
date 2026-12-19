@@ -4,11 +4,11 @@
 use log::{debug, warn};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::managers::tts::{ReadingPhase, TTSManager};
-use crate::settings;
+use crate::settings::{self, ShortcutBinding, BINDING_IDS};
 
 use super::handler::handle_shortcut_event;
 use super::wanted_shortcuts;
@@ -33,13 +33,21 @@ pub struct Registry {
     recording: bool,
     /// What is registered now, by action id.
     registered: HashMap<String, Shortcut>,
+    /// The shortcuts the system refused when they were last registered, by
+    /// action id: the system or another app holds their keys.
+    refused: HashMap<String, Shortcut>,
 }
+
+/// Tells the settings window which actions' shortcuts don't work because
+/// their keys are taken. Carries their ids.
+const UNAVAILABLE_EVENT: &str = "shortcuts-unavailable";
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| {
     Mutex::new(Registry {
         initialized: false,
         recording: false,
         registered: HashMap::new(),
+        refused: HashMap::new(),
     })
 });
 
@@ -81,6 +89,9 @@ impl Registry {
         let bindings = settings::get_bindings(app);
         let wanted = wanted_shortcuts(&bindings, reading_phase(app), self.recording);
         let (release, take) = changes(&self.registered, &wanted);
+        let unavailable_before = self.unavailable();
+        self.refused
+            .retain(|id, shortcut| has_keys_on(&bindings, id, shortcut));
         for id in release {
             let Some(shortcut) = self.registered.remove(&id) else {
                 continue;
@@ -92,13 +103,44 @@ impl Registry {
         for (id, shortcut) in take {
             match register(app, &id, shortcut) {
                 Ok(()) => {
+                    self.refused.remove(&id);
                     self.registered.insert(id, shortcut);
                 }
                 // Left out of `registered`, so the next sync tries again.
-                Err(e) => warn!("Couldn't register the '{id}' shortcut {shortcut}: {e}"),
+                Err(e) => {
+                    warn!("Couldn't register the '{id}' shortcut {shortcut}: {e}");
+                    self.refused.insert(id, shortcut);
+                }
             }
         }
+        let unavailable = self.unavailable();
+        if unavailable != unavailable_before {
+            let _ = app.emit(UNAVAILABLE_EVENT, unavailable);
+        }
     }
+
+    /// The actions whose shortcut is on but doesn't work, because the system
+    /// refused its keys the last time they were registered. Play/pause and
+    /// Stop only find out during a reading, and stay listed after it.
+    pub fn unavailable(&self) -> Vec<String> {
+        BINDING_IDS
+            .into_iter()
+            .filter(|id| self.refused.contains_key(*id))
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// Whether the action `id` still has the keys `shortcut`, switched on. A
+/// refusal says nothing about other keys, or about a shortcut that is off.
+fn has_keys_on(bindings: &HashMap<String, ShortcutBinding>, id: &str, shortcut: &Shortcut) -> bool {
+    bindings.get(id).is_some_and(|binding| {
+        binding.is_active()
+            && binding
+                .current_binding
+                .parse::<Shortcut>()
+                .is_ok_and(|keys| keys == *shortcut)
+    })
 }
 
 /// What to release and what to register to get from `registered` to
@@ -159,6 +201,14 @@ pub fn set_recording(app: &AppHandle, recording: bool) {
     let mut registry = lock();
     registry.recording = recording;
     registry.sync(app);
+}
+
+/// Tries again to register what was refused, and returns the actions whose
+/// shortcut still doesn't work.
+pub fn unavailable(app: &AppHandle) -> Vec<String> {
+    let mut registry = lock();
+    registry.sync(app);
+    registry.unavailable()
 }
 
 /// Brings the registered shortcuts in step on a background thread. For
@@ -225,6 +275,40 @@ mod tests {
         );
         assert_eq!(release, ["speak"]);
         assert_eq!(take, wanted(&[("speak", "ctrl+shift+s")]));
+    }
+
+    #[test]
+    fn a_refusal_counts_while_the_shortcut_is_on_with_the_same_keys() {
+        let mut bindings = settings::get_default_settings().bindings;
+        let space = keys("ctrl+space");
+        let speak = bindings.get_mut("speak").unwrap();
+        speak.current_binding = "ctrl+space".to_string();
+        assert!(has_keys_on(&bindings, "speak", &space));
+        // Written another way, they are the same keys.
+        assert!(has_keys_on(&bindings, "speak", &keys("Control+Space")));
+
+        // Other keys haven't been refused.
+        bindings.get_mut("speak").unwrap().current_binding = "ctrl+shift+s".to_string();
+        assert!(!has_keys_on(&bindings, "speak", &space));
+
+        // A shortcut that is off, or has no keys, isn't expected to work.
+        let speak = bindings.get_mut("speak").unwrap();
+        speak.current_binding = "ctrl+space".to_string();
+        speak.enabled = false;
+        assert!(!has_keys_on(&bindings, "speak", &space));
+        assert!(!has_keys_on(&bindings, "stop", &space));
+        assert!(!has_keys_on(&bindings, "no_such_action", &space));
+    }
+
+    #[test]
+    fn unavailable_actions_come_in_the_order_settings_lists_them() {
+        let registry = Registry {
+            initialized: true,
+            recording: false,
+            registered: held(&[("read_clipboard", "alt+c")]),
+            refused: held(&[("stop", "alt+s"), ("speak", "ctrl+space")]),
+        };
+        assert_eq!(registry.unavailable(), ["speak", "stop"]);
     }
 
     #[test]

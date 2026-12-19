@@ -13,6 +13,8 @@ import { toast } from "sonner";
 
 interface ShortcutInputProps {
   shortcutId: string;
+  /** The shortcut is on, but Windows or another app holds its keys. */
+  unavailable?: boolean;
 }
 
 /** The modifier names getKeyName produces. They go first in a shortcut. */
@@ -61,7 +63,10 @@ const refusalMessage = (t: TFunction, error: unknown, keys: string): string => {
  * One action's row on the Shortcuts page: its keys (click to record new
  * ones), a reset button and the switch that turns the shortcut on or off.
  */
-export const ShortcutInput: React.FC<ShortcutInputProps> = ({ shortcutId }) => {
+export const ShortcutInput: React.FC<ShortcutInputProps> = ({
+  shortcutId,
+  unavailable = false,
+}) => {
   const { t } = useTranslation();
   const {
     getSetting,
@@ -187,6 +192,8 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({ shortcutId }) => {
   const hasKeys = binding.current_binding.trim() !== "";
   const isOn = hasKeys && binding.enabled !== false;
   const busy = isUpdating(`binding_${shortcutId}`);
+  // Only a shortcut that is on can fail to work.
+  const isTaken = unavailable && isOn;
 
   const handleToggle = async (enabled: boolean) => {
     try {
@@ -220,6 +227,9 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({ shortcutId }) => {
   } else if (!isOn) {
     slotLabel = formatKeyCombination(binding.current_binding);
     slotClass = `bg-mid-gray/5 border-mid-gray/40 text-text/45 ${SLOT_IDLE}`;
+  } else if (isTaken) {
+    slotLabel = formatKeyCombination(binding.current_binding);
+    slotClass = `bg-amber-500/10 border-amber-500 ${SLOT_IDLE}`;
   } else {
     slotLabel = formatKeyCombination(binding.current_binding);
     slotClass = `bg-mid-gray/10 border-mid-gray/80 ${SLOT_IDLE}`;
@@ -232,12 +242,26 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({ shortcutId }) => {
         `settings.shortcuts.actions.${shortcutId}.description`,
         binding.description,
       )}
-      subtitle={subtitle || undefined}
+      subtitle={
+        isTaken ? (
+          <span
+            role="status"
+            data-testid="shortcut-taken"
+            className="text-amber-600 dark:text-amber-400"
+          >
+            {t("settings.shortcuts.taken")}
+          </span>
+        ) : (
+          subtitle || undefined
+        )
+      }
     >
       <div
         className="flex items-center gap-2 min-h-7"
         data-testid={`shortcut-row-${shortcutId}`}
-        data-state={!hasKeys ? "unset" : isOn ? "on" : "off"}
+        data-state={
+          !hasKeys ? "unset" : isTaken ? "taken" : isOn ? "on" : "off"
+        }
       >
         <button
           ref={slotRef}

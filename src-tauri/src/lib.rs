@@ -302,6 +302,7 @@ pub fn run() {
         shortcut::change_binding,
         shortcut::reset_binding,
         shortcut::set_binding_enabled,
+        shortcut::get_unavailable_shortcuts,
         shortcut::change_start_hidden_setting,
         shortcut::change_autostart_setting,
         shortcut::change_selected_language_setting,
