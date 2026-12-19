@@ -11,9 +11,7 @@ A fork of [Parrot](https://github.com/rishiskhare/parrot).
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-
 https://github.com/user-attachments/assets/50e6eefc-9d9e-4d30-981e-a371d2809f33
-
 
 [Releases](https://github.com/karolwieczorek/parrot-tempo/releases) · [Build from source](#build-from-source)
 
@@ -21,11 +19,19 @@ https://github.com/user-attachments/assets/50e6eefc-9d9e-4d30-981e-a371d2809f33
 
 ## What's different from Parrot
 
-Parrot Tempo is in early development and works like Parrot for now. Planned:
+Parrot Tempo is in early development. So far it adds:
 
-- Change speed instantly from 0.5x to 3x without the chipmunk effect
-- A mini-player above the tray: play/pause, previous/next sentence, seekable progress, voice picker
-- Left-click the tray icon to read the selected text, click again to pause
+- **A tray icon that follows your selection** (Windows). Select text in any app and the tray icon turns into a play button: left-click it to read the text. While reading it's a pause button, so a click pauses or resumes. Right-click opens the menu.
+- **A player in the speaking pill.** Hover the pill to open it: seek bar, previous and next sentence, play/pause, and speed from 0.75x to 2x (click or scroll the speed chip).
+- **A new tray menu** with Read selection, Read clipboard, Read last text again, Pause, Stop, and Speed and Voice submenus.
+- **New settings** with General, Shortcuts, Languages, History and About pages. Each shortcut has its own keys, reset and on/off switch, and the row tells you when another app already uses its keys.
+- **Several languages at once.** Save languages with a voice for each, and each text is read in the language it's written in (see [Languages and voices](#languages-and-voices)).
+- **Its own app identity, without auto-updates.** Check the [releases page](https://github.com/karolwieczorek/parrot-tempo/releases) for new versions.
+
+Planned:
+
+- Change speed instantly from 0.5x to 3x, without waiting for speech to be generated again
+- A voice picker in the player
 - Optional GPU acceleration (DirectML), with CPU fallback
 
 ## How it works
