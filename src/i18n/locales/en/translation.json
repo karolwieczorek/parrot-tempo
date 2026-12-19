@@ -245,9 +245,16 @@
     "noSelection": "Select text first, then press the shortcut."
   },
   "overlay": {
-    "processing": "Processing...",
+    "processing": "Preparing speech...",
     "stop": "Stop",
     "pause": "Pause",
-    "resume": "Resume"
+    "resume": "Resume",
+    "pin": "Keep open",
+    "unpin": "Stop keeping open",
+    "sentence": "Sentence {{current}} of {{total}}",
+    "seek": "Position",
+    "previous": "Previous sentence",
+    "next": "Next sentence",
+    "speed": "Speed {{speed}}. Click or scroll to change."
   }
 }

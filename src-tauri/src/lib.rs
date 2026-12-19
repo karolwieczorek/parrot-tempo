@@ -10,6 +10,7 @@ mod settings;
 mod shortcut;
 #[cfg(unix)]
 mod signal_handle;
+mod source_app;
 mod text_normalization;
 mod tray;
 mod utils;
@@ -322,6 +323,10 @@ pub fn run() {
         commands::models::has_any_models_available,
         commands::preload_tts_model,
         commands::toggle_tts_pause,
+        commands::seek_tts_playback,
+        commands::skip_tts_sentence,
+        commands::set_overlay_expanded,
+        commands::focus_overlay,
         commands::audio::get_available_output_devices,
         commands::audio::set_selected_output_device,
         commands::history::get_history_entries,

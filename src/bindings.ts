@@ -291,6 +291,40 @@ async toggleTtsPause() : Promise<Result<boolean, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Restarts speech at the start of the sentence playing at `seconds`.
+ */
+async seekTtsPlayback(seconds: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("seek_tts_playback", { seconds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Moves speech to the next (`delta` > 0) or previous sentence.
+ */
+async skipTtsSentence(delta: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("skip_tts_sentence", { delta }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Grows the overlay window for its expanded panel, or shrinks it back.
+ */
+async setOverlayExpanded(expanded: boolean) : Promise<void> {
+    await TAURI_INVOKE("set_overlay_expanded", { expanded });
+},
+/**
+ * Gives the overlay keyboard focus, after the expanded panel was clicked.
+ */
+async focusOverlay() : Promise<void> {
+    await TAURI_INVOKE("focus_overlay");
+},
 async getAvailableOutputDevices() : Promise<Result<AudioDevice[], string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_available_output_devices") };

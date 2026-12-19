@@ -1,11 +1,13 @@
 //! The speaking overlay: a small always-on-top window that shows the text
-//! being read. The window has one fixed size, so it is positioned only when
-//! it appears, and all animation happens in CSS (SpeakingOverlay.css).
+//! being read. It is positioned when it appears. Hovering the pill expands
+//! it into a player panel: the window then grows upward, keeping its bottom
+//! edge in place, and shrinks back when the panel collapses. All animation
+//! happens in CSS (SpeakingOverlay.css).
 
 use crate::input;
 use crate::settings::{self, OverlayPosition};
 use serde::Serialize;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
@@ -43,6 +45,11 @@ const OVERLAY_URL: &str = "src/overlay/index.html";
 /// for the pill's shadow.
 const OVERLAY_WIDTH: f64 = 552.0;
 const OVERLAY_HEIGHT: f64 = 88.0;
+/// Window height while the 520 x 200 player panel is expanded.
+const OVERLAY_EXPANDED_HEIGHT: f64 = 232.0;
+
+/// Whether the window has its expanded height.
+static OVERLAY_EXPANDED: AtomicBool = AtomicBool::new(false);
 
 // Distance from the bottom edge to the window: the screen edge on macOS (the
 // panel sits above the dock), the work area (above the taskbar or dock)
@@ -60,6 +67,10 @@ static OVERLAY_GENERATION: AtomicU64 = AtomicU64::new(0);
 struct ShowPayload {
     state: &'static str,
     text: Option<String>,
+    /// The speed speech is generated at, for the speed chip.
+    speed: f32,
+    /// The app the text was read from, shown in the expanded panel.
+    source: Option<String>,
 }
 
 #[cfg(target_os = "linux")]
@@ -325,17 +336,23 @@ pub fn create_speaking_overlay(app_handle: &AppHandle) {
     }
 }
 
-/// Shows "Processing..." while the first sentence is synthesized.
-pub fn show_processing_overlay(app_handle: &AppHandle) {
-    show_overlay(app_handle, "processing", None);
+/// Shows "Preparing speech..." while the first sentence is synthesized.
+/// `source` is the app the text comes from.
+pub fn show_processing_overlay(app_handle: &AppHandle, source: Option<String>) {
+    show_overlay(app_handle, "processing", None, source);
 }
 
 /// Shows the text being spoken.
 pub fn show_speaking_overlay(app_handle: &AppHandle, text: Option<String>) {
-    show_overlay(app_handle, "speaking", text);
+    show_overlay(app_handle, "speaking", text, None);
 }
 
-fn show_overlay(app_handle: &AppHandle, state: &'static str, text: Option<String>) {
+fn show_overlay(
+    app_handle: &AppHandle,
+    state: &'static str,
+    text: Option<String>,
+    source: Option<String>,
+) {
     let generation = OVERLAY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app_handle.clone();
     // Callers run on worker threads, but monitor and window queries go
@@ -353,12 +370,27 @@ fn show_overlay(app_handle: &AppHandle, state: &'static str, text: Option<String
         // Position only when appearing, so the overlay stays on its monitor
         // while speaking even if the cursor moves to another one.
         if !window.is_visible().unwrap_or(false) {
+            if OVERLAY_EXPANDED.swap(false, Ordering::SeqCst) {
+                let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize {
+                    width: OVERLAY_WIDTH,
+                    height: OVERLAY_HEIGHT,
+                }));
+            }
             position_overlay(&app, &window);
         }
         let _ = window.show();
         #[cfg(target_os = "windows")]
         force_overlay_topmost(&window);
-        let _ = window.emit("show-overlay", ShowPayload { state, text });
+        let speed = settings::get_settings(&app).tts_speed;
+        let _ = window.emit(
+            "show-overlay",
+            ShowPayload {
+                state,
+                text,
+                speed,
+                source,
+            },
+        );
     });
 }
 
@@ -380,6 +412,7 @@ pub fn hide_speaking_overlay(app_handle: &AppHandle) {
             let target = window.clone();
             let _ = window.run_on_main_thread(move || {
                 if OVERLAY_GENERATION.load(Ordering::SeqCst) == generation {
+                    release_overlay_focus(&target);
                     let _ = target.hide();
                 }
             });
@@ -390,4 +423,119 @@ pub fn hide_speaking_overlay(app_handle: &AppHandle) {
 /// Shows a caption while speaking.
 pub fn show_overlay_caption(app_handle: &AppHandle, caption: &str) {
     let _ = app_handle.emit_to(OVERLAY_LABEL, "overlay-text", caption);
+}
+
+/// Sends the overlay playback progress (see `PlaybackProgress` in managers/tts.rs).
+pub fn emit_overlay_progress<T: Serialize + Clone>(app_handle: &AppHandle, progress: &T) {
+    let _ = app_handle.emit_to(OVERLAY_LABEL, "overlay-progress", progress.clone());
+}
+
+/// Grows the overlay window upward for the expanded player panel, or shrinks
+/// it back to the pill, keeping its bottom edge where it is.
+pub fn set_overlay_expanded(app_handle: &AppHandle, expanded: bool) {
+    let app = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        let Some(window) = app.get_webview_window(OVERLAY_LABEL) else {
+            return;
+        };
+        if OVERLAY_EXPANDED.swap(expanded, Ordering::SeqCst) == expanded {
+            return;
+        }
+        if !expanded {
+            release_overlay_focus(&window);
+        }
+        let (Ok(position), Ok(size), Ok(scale)) = (
+            window.outer_position(),
+            window.outer_size(),
+            window.scale_factor(),
+        ) else {
+            return;
+        };
+        let logical_height = if expanded {
+            OVERLAY_EXPANDED_HEIGHT
+        } else {
+            OVERLAY_HEIGHT
+        };
+        let height = (logical_height * scale).round() as i32;
+        let width = size.width as i32;
+        let y = position.y + size.height as i32 - height;
+        resize_overlay(&window, position.x, y, width, height);
+    });
+}
+
+/// Moves and resizes the window in one step, so its bottom edge doesn't jump.
+#[cfg(target_os = "windows")]
+fn resize_overlay(window: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn resize_overlay(window: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
+    let _ = window.set_size(tauri::Size::Physical(PhysicalSize {
+        width: width as u32,
+        height: height as u32,
+    }));
+    let _ = window.set_position(tauri::Position::Physical(PhysicalPosition { x, y }));
+}
+
+/// The window that had keyboard focus before the overlay took it.
+#[cfg(target_os = "windows")]
+static FOCUS_BEFORE_OVERLAY: std::sync::atomic::AtomicIsize =
+    std::sync::atomic::AtomicIsize::new(0);
+
+/// Gives the overlay keyboard focus, for its keyboard shortcuts. The overlay
+/// never takes focus on its own, only when the expanded panel is clicked.
+pub fn focus_overlay(app_handle: &AppHandle) {
+    let app = app_handle.clone();
+    let _ = app_handle.run_on_main_thread(move || {
+        let Some(window) = app.get_webview_window(OVERLAY_LABEL) else {
+            return;
+        };
+        if window.is_focused().unwrap_or(false) {
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+            let foreground = unsafe { GetForegroundWindow() };
+            let ours = window.hwnd().map(|h| h == foreground).unwrap_or(false);
+            if !ours && !foreground.is_invalid() {
+                FOCUS_BEFORE_OVERLAY.store(foreground.0 as isize, Ordering::SeqCst);
+            }
+        }
+        let _ = window.set_focusable(true);
+        let _ = window.set_focus();
+    });
+}
+
+/// Makes the overlay unfocusable again and, if it has focus, gives focus
+/// back to the window that had it before. Runs on the main thread.
+fn release_overlay_focus(window: &WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+        let previous = FOCUS_BEFORE_OVERLAY.swap(0, Ordering::SeqCst);
+        let foreground = unsafe { GetForegroundWindow() };
+        let focused = window.hwnd().map(|h| h == foreground).unwrap_or(false);
+        if focused && previous != 0 {
+            unsafe {
+                let _ = SetForegroundWindow(HWND(previous as *mut std::ffi::c_void));
+            }
+        }
+    }
+    let _ = window.set_focusable(false);
 }

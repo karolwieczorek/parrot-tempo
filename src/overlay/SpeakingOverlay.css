@@ -1,14 +1,15 @@
-/* The overlay pill. Its size is fixed: with the 16px padding around #root in
-   index.html it matches OVERLAY_WIDTH and OVERLAY_HEIGHT in
-   src-tauri/src/overlay.rs, so the window never resizes. */
+/* The overlay: a 520 x 56 pill that expands upward into a 520 x 200 player
+   panel while hovered. With the 16px padding around #root in index.html the
+   two sizes match OVERLAY_HEIGHT and OVERLAY_EXPANDED_HEIGHT in
+   src-tauri/src/overlay.rs, whose window grows before the panel expands and
+   shrinks after it collapses. */
 .overlay {
+  position: relative;
+  flex-shrink: 0;
   box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 12px;
   width: 520px;
   height: 56px;
-  padding: 0 10px 0 16px;
+  overflow: hidden;
   background: #121412;
   border-radius: 28px;
   box-shadow:
@@ -18,11 +19,59 @@
   font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   opacity: 0;
-  transition: opacity 150ms ease-out;
+  transition:
+    opacity 150ms ease-out,
+    height 160ms ease-out,
+    border-radius 160ms ease-out;
 }
 
 .overlay[data-visible="true"] {
   opacity: 1;
+}
+
+.overlay[data-expanded="true"] {
+  height: 200px;
+  border-radius: 20px;
+}
+
+/* The collapsed pill and the expanded panel are stacked and cross-fade. */
+.pill,
+.panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  transition: opacity 120ms ease-out;
+}
+
+.pill {
+  bottom: 0;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 0 16px;
+}
+
+.panel {
+  top: 0;
+  height: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.overlay[data-expanded="true"] .pill {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.overlay[data-expanded="true"] .panel {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* Sprite pixels at 2 screen pixels each, so the parrot stays crisp. */
@@ -30,6 +79,11 @@
   flex-shrink: 0;
   width: 36px;
   height: 32px;
+}
+
+.parrot.small {
+  width: 27px;
+  height: 24px;
 }
 
 .parrot .eye-closed {
@@ -42,6 +96,15 @@
 
 .overlay[data-state="processing"] .parrot .eye-closed {
   animation: blink-closed 2.4s steps(1) infinite;
+}
+
+/* Paused: the parrot closes its eyes. */
+.overlay[data-paused="true"] .parrot .eye-open {
+  visibility: hidden;
+}
+
+.overlay[data-paused="true"] .parrot .eye-closed {
+  visibility: visible;
 }
 
 @keyframes blink-open {
@@ -82,7 +145,8 @@
   overflow: hidden;
 }
 
-.overlay[data-state="processing"] .overlay-text {
+.overlay-text[data-dim="true"],
+.panel-caption[data-dim="true"] {
   color: rgba(241, 243, 239, 0.62);
 }
 
@@ -92,6 +156,7 @@
 }
 
 .control {
+  flex-shrink: 0;
   width: 32px;
   height: 32px;
   padding: 0;
@@ -104,7 +169,17 @@
   cursor: pointer;
 }
 
-.control:focus-visible {
+.control:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.control[data-active="true"] {
+  color: #9be870;
+}
+
+.control:focus-visible,
+.play:focus-visible,
+.speed-chip:focus-visible {
   outline: 2px solid #9be870;
   outline-offset: 2px;
 }
@@ -112,6 +187,188 @@
 .control:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+.control:disabled:hover {
+  background: transparent;
+}
+
+/* The speed, shown on the pill while speech is prepared and always in the
+   panel, where clicking or scrolling it changes the speed. */
+.speed-chip {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid rgba(155, 232, 112, 0.35);
+  border-radius: 999px;
+  background: transparent;
+  color: #9be870;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.speed-chip.small {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 12px;
+  cursor: default;
+}
+
+/* Progress along the pill's bottom edge, clipped by its rounding. */
+.progress-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.layer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  transition: width 120ms linear;
+}
+
+.layer.buffered {
+  background: rgba(241, 243, 239, 0.28);
+}
+
+.layer.played {
+  background: #9be870;
+}
+
+/* The expanded panel. */
+.panel-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 24px;
+}
+
+.sentence-count {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #a9ada6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-header .control {
+  margin-left: 4px;
+}
+
+.panel-caption {
+  margin: 0;
+  min-height: 46px;
+  font-size: 16px;
+  line-height: 23px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.seek-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 16px;
+}
+
+.time {
+  flex-shrink: 0;
+  min-width: 30px;
+  font-size: 12px;
+  color: #a9ada6;
+  font-variant-numeric: tabular-nums;
+}
+
+.time:last-child {
+  text-align: right;
+}
+
+.seek-bar {
+  position: relative;
+  flex: 1;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.seek-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.seek-thumb {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f1f3ef;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.transport {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  height: 48px;
+}
+
+.control.skip {
+  width: 40px;
+  height: 40px;
+}
+
+.play {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #9be870;
+  color: #121412;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.play:hover {
+  background: #aef08a;
+}
+
+.transport .speed-chip {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 28px;
+  font-size: 14px;
 }
 
 @media (prefers-reduced-motion: reduce) {

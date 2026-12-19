@@ -192,6 +192,8 @@ pub fn speak_selection(app: &AppHandle) {
     let app_handle = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(SHORTCUT_SETTLE_DELAY_MS));
+        // The window with the selection is still in front.
+        let source = crate::source_app::foreground_app_name();
 
         match get_selected_text_with_fallback(&app_handle) {
             Some(text) => {
@@ -202,7 +204,7 @@ pub fn speak_selection(app: &AppHandle) {
                 // the copy causes WM_ACTIVATE to steal focus from the source
                 // app on Windows, so the injected Ctrl+C lands in the overlay
                 // instead of the text the user had selected.
-                show_processing_overlay(&app_handle);
+                show_processing_overlay(&app_handle, source);
                 debug!("Speaking {} chars via TTS", text.len());
                 speech.speak(text, request_id);
             }

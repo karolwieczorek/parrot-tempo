@@ -193,3 +193,37 @@ pub fn toggle_tts_pause(tts_manager: State<'_, Arc<TTSManager>>) -> Result<bool,
         .toggle_pause()
         .map_err(|e| format!("Failed to toggle TTS pause: {}", e))
 }
+
+/// Restarts speech at the start of the sentence playing at `seconds`.
+#[specta::specta]
+#[tauri::command]
+pub fn seek_tts_playback(
+    tts_manager: State<'_, Arc<TTSManager>>,
+    seconds: f32,
+) -> Result<(), String> {
+    tts_manager.seek_to(seconds).map_err(|e| e.to_string())
+}
+
+/// Moves speech to the next (`delta` > 0) or previous sentence.
+#[specta::specta]
+#[tauri::command]
+pub fn skip_tts_sentence(
+    tts_manager: State<'_, Arc<TTSManager>>,
+    delta: i32,
+) -> Result<(), String> {
+    tts_manager.skip_sentence(delta).map_err(|e| e.to_string())
+}
+
+/// Grows the overlay window for its expanded panel, or shrinks it back.
+#[specta::specta]
+#[tauri::command]
+pub fn set_overlay_expanded(app: AppHandle, expanded: bool) {
+    crate::overlay::set_overlay_expanded(&app, expanded);
+}
+
+/// Gives the overlay keyboard focus, after the expanded panel was clicked.
+#[specta::specta]
+#[tauri::command]
+pub fn focus_overlay(app: AppHandle) {
+    crate::overlay::focus_overlay(&app);
+}

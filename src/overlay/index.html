@@ -18,10 +18,16 @@
       ::-webkit-scrollbar {
         display: none;
       }
+      /* The window grows upward while the panel is expanded, so the
+         overlay sits at its bottom. */
       #root {
         overflow: visible;
         padding: 16px;
         box-sizing: border-box;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
       }
     </style>
   </head>
