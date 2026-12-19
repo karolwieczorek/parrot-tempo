@@ -213,7 +213,9 @@ fn default_autostart_enabled() -> bool {
 }
 
 fn default_update_checks_enabled() -> bool {
-    true
+    // Off: Parrot Tempo has no release feed of its own yet, and the upstream
+    // Parrot feed must never be offered as an update to this fork.
+    false
 }
 
 fn default_selected_language() -> String {
