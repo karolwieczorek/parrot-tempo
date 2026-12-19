@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="parrot.webp" alt="Parrot Tempo logo" width="120" />
+<img src="parrot-tempo.webp" alt="Parrot Tempo logo" width="120" />
 
 # Parrot Tempo
 
