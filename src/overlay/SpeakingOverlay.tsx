@@ -102,6 +102,8 @@ export default function SpeakingOverlay() {
   const [pinned, setPinned] = useState(false);
   const [dragFraction, setDragFraction] = useState<number | null>(null);
   const hovering = useRef(false);
+  // The latest speed, so quick key presses and wheel steps build on each other.
+  const speedRef = useRef(1);
   const collapseTimer = useRef<number>();
   const shrinkTimer = useRef<number>();
 
@@ -131,6 +133,7 @@ export default function SpeakingOverlay() {
           setExpanded(false);
           setPinned(false);
           setSpeed(payload.speed);
+          speedRef.current = payload.speed;
           setSource(payload.source);
         } else if (payload.text) {
           setText(payload.text);
@@ -150,6 +153,7 @@ export default function SpeakingOverlay() {
         setProgress(payload);
         setPaused(payload.paused);
         setSpeed(payload.speed);
+        speedRef.current = payload.speed;
       }),
     ];
     return () => {
@@ -171,6 +175,7 @@ export default function SpeakingOverlay() {
   }, []);
 
   const changeSpeed = useCallback((next: number) => {
+    speedRef.current = next;
     setSpeed(next);
     commands.changeTtsSpeedSetting(next);
   }, []);
@@ -222,11 +227,11 @@ export default function SpeakingOverlay() {
           break;
         case "+":
         case "=":
-          changeSpeed(stepSpeed(speed, 1));
+          changeSpeed(stepSpeed(speedRef.current, 1));
           break;
         case "-":
         case "_":
-          changeSpeed(stepSpeed(speed, -1));
+          changeSpeed(stepSpeed(speedRef.current, -1));
           break;
         default:
           return;
@@ -235,7 +240,7 @@ export default function SpeakingOverlay() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [expanded, speed, togglePause, skip, changeSpeed]);
+  }, [expanded, togglePause, skip, changeSpeed]);
 
   const total = progress?.total ?? 0;
   const played = fraction(progress?.played ?? 0, total);
@@ -265,7 +270,7 @@ export default function SpeakingOverlay() {
 
   const onChipWheel = (event: ReactWheelEvent) => {
     if (event.deltaY !== 0)
-      changeSpeed(stepSpeed(speed, event.deltaY < 0 ? 1 : -1));
+      changeSpeed(stepSpeed(speedRef.current, event.deltaY < 0 ? 1 : -1));
   };
 
   const pauseLabel = paused ? t("overlay.resume") : t("overlay.pause");
@@ -425,7 +430,7 @@ export default function SpeakingOverlay() {
           <button
             type="button"
             className="speed-chip"
-            onClick={() => changeSpeed(cycleSpeed(speed))}
+            onClick={() => changeSpeed(cycleSpeed(speedRef.current))}
             onWheel={onChipWheel}
             title={speedLabel}
             aria-label={speedLabel}
