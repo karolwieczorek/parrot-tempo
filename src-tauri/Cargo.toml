@@ -89,6 +89,10 @@ windows = { version = "0.62.2", features = [
   "Win32_UI_Accessibility",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# Not used in code: depending on it directly makes build.rs run after its
+# build script, which puts DirectML.dll next to the exe (see build.rs).
+# Keep the version equal to the one `ort` uses.
+ort-sys = { version = "=2.0.0-rc.15", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard"] }
