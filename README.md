@@ -57,6 +57,8 @@ On first launch, the app downloads the speech model once. After that, it works o
 
 Parrot Tempo is developed and tested on Windows 11. To build from source you need the [Windows Tauri prerequisites](https://tauri.app/start/prerequisites/#windows): Visual Studio Build Tools with the "Desktop development with C++" workload, and WebView2, which Windows 11 already includes.
 
+Versions up to 0.1.4 kept their data in Parrot's folder, `%APPDATA%\com.rishiskhare.parrot`. The first start of 0.2.0 or later moves your settings, history and voice model from there to `%APPDATA%\com.hypnagogia.parrottempo`, so nothing is downloaded again.
+
 ### macOS and Linux
 
 The app still builds for macOS and Linux, as inherited from Parrot, but these platforms are not tested in this fork, and the planned features above are Windows-only for now.
@@ -65,19 +67,19 @@ macOS requires macOS 13.4 or later on Apple Silicon. The app asks for Accessibil
 
 Linux requires glibc 2.38 or later (for example, Ubuntu 24.04 or Fedora 39 and later).
 
-On Wayland, bind a key in your desktop environment to run the command below. It starts or stops speaking. The process is still named `parrot`; this will change if the app is renamed.
+On Wayland, bind a key in your desktop environment to run the command below. It starts or stops speaking.
 
 ```sh
-pkill -USR2 -n parrot
+pkill -USR2 -n parrot-tempo
 ```
 
 <details>
 <summary>GNOME, KDE, Sway, and Hyprland examples</summary>
 
-- **GNOME:** Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts, add a shortcut with the command `pkill -USR2 -n parrot`
-- **KDE Plasma:** System Settings → Shortcuts → Custom Shortcuts, create a **Command/URL** shortcut with `pkill -USR2 -n parrot`
-- **Sway / i3:** `bindsym $mod+o exec pkill -USR2 -n parrot`
-- **Hyprland:** `bind = $mainMod, O, exec, pkill -USR2 -n parrot`
+- **GNOME:** Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts, add a shortcut with the command `pkill -USR2 -n parrot-tempo`
+- **KDE Plasma:** System Settings → Shortcuts → Custom Shortcuts, create a **Command/URL** shortcut with `pkill -USR2 -n parrot-tempo`
+- **Sway / i3:** `bindsym $mod+o exec pkill -USR2 -n parrot-tempo`
+- **Hyprland:** `bind = $mainMod, O, exec, pkill -USR2 -n parrot-tempo`
 
 </details>
 

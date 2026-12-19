@@ -20,10 +20,10 @@
     },
     "permissions": {
       "title": "Permissions Required",
-      "description": "Parrot needs one permission to work.",
+      "description": "Parrot Tempo needs one permission to work.",
       "accessibility": {
         "title": "Accessibility Access",
-        "description": "Required to copy the text you select so Parrot can read it aloud."
+        "description": "Required to copy the text you select so Parrot Tempo can read it aloud."
       },
       "grant": "Grant Permission",
       "waiting": "Waiting...",
@@ -87,7 +87,7 @@
       },
       "autostart": {
         "label": "Launch on Startup",
-        "description": "Automatically start Parrot when you log in to your computer."
+        "description": "Automatically start Parrot Tempo when you log in to your computer."
       },
       "modelUnload": {
         "title": "Unload Model",
@@ -254,11 +254,11 @@
       "title": "About",
       "version": {
         "title": "Version",
-        "description": "Current version of Parrot"
+        "description": "Current version of Parrot Tempo"
       },
       "appDataDirectory": {
         "title": "App Data Directory",
-        "description": "Location where Parrot stores its data"
+        "description": "Location where Parrot Tempo stores its data"
       },
       "sourceCode": {
         "title": "Source Code",

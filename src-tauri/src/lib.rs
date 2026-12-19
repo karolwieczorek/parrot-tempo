@@ -7,6 +7,7 @@ mod languages;
 mod managers;
 mod menu_icons;
 mod model_families;
+mod old_identity;
 mod overlay;
 #[cfg(windows)]
 mod selection_watcher;
@@ -305,6 +306,10 @@ fn initialize_core_logic(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    // Before Tauri starts, so that nothing has written to the data folder yet.
+    let moved_data = old_identity::move_data(&context.config().identifier);
+
     // Parse console logging directives from RUST_LOG, falling back to info-level logging
     // when the variable is unset
     let console_filter = build_console_filter();
@@ -407,8 +412,6 @@ pub fn run() {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_macos_permissions::init())
@@ -419,7 +422,12 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             Some(vec![]),
         ))
-        .setup(|app| {
+        .setup(move |app| {
+            if let Some(report) = &moved_data {
+                report.log();
+                old_identity::remove_startup_entry();
+            }
+
             let settings = get_settings(app.handle());
 
             let tauri_log_level: tauri_plugin_log::LogLevel = settings.log_level.into();
@@ -469,6 +477,6 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(specta_builder.invoke_handler())
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

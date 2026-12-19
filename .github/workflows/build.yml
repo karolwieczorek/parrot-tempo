@@ -171,30 +171,6 @@ jobs:
           echo "APPLE_SIGNING_IDENTITY=$CERT_ID" >> "$GITHUB_ENV"
           echo "Certificate imported: $CERT_ID"
 
-      # Only signed builds get the updater key: Test Builds of a PR number run
-      # that PR's code, which must never see it.
-      - name: Configure updater signing key
-        if: inputs.sign-binaries
-        shell: bash
-        env:
-          TAURI_KEY_BASE64: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          # The signing key secret is stored as base64 (single line) to avoid
-          # GitHub Actions percent-encoding newlines in multiline secrets.
-          if [ -z "$TAURI_KEY_BASE64" ]; then
-            echo "No updater signing key configured — updater artifacts will not be signed"
-            exit 0
-          fi
-          decoded=$(echo "$TAURI_KEY_BASE64" | base64 -d)
-          {
-            echo 'TAURI_SIGNING_PRIVATE_KEY<<__TAURI_KEY_END__'
-            echo "$decoded"
-            echo '__TAURI_KEY_END__'
-          } >> "$GITHUB_ENV"
-          echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$TAURI_KEY_PASSWORD" >> "$GITHUB_ENV"
-          echo "Updater signing key configured"
-
       - name: Patch asset name pattern
         id: patch-release-name
         shell: bash
@@ -374,9 +350,8 @@ jobs:
           AZURE_CLIENT_ID: ${{ inputs.sign-binaries && secrets.AZURE_CLIENT_ID || '' }}
           AZURE_CLIENT_SECRET: ${{ inputs.sign-binaries && secrets.AZURE_CLIENT_SECRET || '' }}
           AZURE_TENANT_ID: ${{ inputs.sign-binaries && secrets.AZURE_TENANT_ID || '' }}
-          # APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
-          # TAURI_SIGNING_PRIVATE_KEY, and TAURI_SIGNING_PRIVATE_KEY_PASSWORD are
-          # inherited from GITHUB_ENV (set by earlier steps only when secrets exist).
+          # APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD and APPLE_SIGNING_IDENTITY
+          # are inherited from GITHUB_ENV (set by earlier steps only when secrets exist).
           # They must NOT appear here — even an empty string triggers Tauri's signing
           # codepath, which fails when no real credential is present.
         with:
@@ -385,9 +360,8 @@ jobs:
           releaseId: ${{ inputs.release-id }}
           assetNamePattern: ${{ steps.patch-release-name.outputs.platform }}
           # --locked makes cargo fail instead of re-resolving if Cargo.lock is
-          # stale. Unsigned builds have no updater key, so they skip the updater
-          # artifacts, which only releases publish.
-          args: ${{ inputs.build-args }}${{ !inputs.sign-binaries && ' -c {"bundle":{"createUpdaterArtifacts":false}}' || '' }} -- --locked
+          # stale.
+          args: ${{ inputs.build-args }} -- --locked
 
       - name: Upload artifacts (macOS)
         if: inputs.upload-artifacts && contains(inputs.platform, 'macos')
