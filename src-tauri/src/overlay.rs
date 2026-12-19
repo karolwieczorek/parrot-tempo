@@ -347,12 +347,29 @@ pub fn show_speaking_overlay(app_handle: &AppHandle, text: Option<String>) {
     show_overlay(app_handle, "speaking", text, None);
 }
 
+/// How long "Nothing selected" stays up.
+const NOTHING_SELECTED_FOR: std::time::Duration = std::time::Duration::from_millis(1600);
+
+/// Says briefly that there was no selection to read, then hides, unless the
+/// overlay was shown for something else in the meantime.
+pub fn show_nothing_selected(app_handle: &AppHandle) {
+    let generation = show_overlay(app_handle, "nothing-selected", None, None);
+    let app = app_handle.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(NOTHING_SELECTED_FOR);
+        if OVERLAY_GENERATION.load(Ordering::SeqCst) == generation {
+            hide_speaking_overlay(&app);
+        }
+    });
+}
+
+/// Shows the overlay and returns the generation this showing has.
 fn show_overlay(
     app_handle: &AppHandle,
     state: &'static str,
     text: Option<String>,
     source: Option<String>,
-) {
+) -> u64 {
     let generation = OVERLAY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app_handle.clone();
     // Callers run on worker threads, but monitor and window queries go
@@ -392,6 +409,7 @@ fn show_overlay(
             },
         );
     });
+    generation
 }
 
 /// Fades the overlay out, then hides its window unless it was shown again

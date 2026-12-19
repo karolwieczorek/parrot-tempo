@@ -29,7 +29,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern,
-    IUIAutomationTreeWalker, UIA_TextPatternId,
+    IUIAutomationTreeWalker, UIA_DocumentControlTypeId, UIA_TextPatternId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
@@ -47,9 +47,9 @@ const SNAPSHOT_MAX_CHARS: i32 = 2_000_000;
 /// How long a cross-process UI Automation call may take before it gives up,
 /// so a hung app can't stall the watcher.
 const UIA_TIMEOUT_MS: u32 = 1_000;
-/// Parents to try when the focused element has no text pattern (a focused
-/// link in a web page, say).
-const MAX_PARENT_STEPS: usize = 2;
+/// How far up from the focused element to look for the page or document
+/// that holds the selection.
+const MAX_ANCESTORS: usize = 25;
 /// A double click sends two clicks; the second one must not undo the first.
 const CLICK_DEBOUNCE: Duration = Duration::from_millis(500);
 
@@ -169,6 +169,8 @@ struct Watcher {
     hover: Option<Selection>,
     /// The last window in front that wasn't Parrot's or the taskbar's.
     last_window: Option<isize>,
+    /// The window whose app last reported that nothing is selected in it.
+    empty_in: Option<isize>,
     /// The selection when the current reading started.
     reading_fingerprint: Option<u64>,
     last_phase: ReadingPhase,
@@ -195,6 +197,7 @@ impl Watcher {
             live: None,
             hover: None,
             last_window: None,
+            empty_in: None,
             reading_fingerprint: None,
             last_phase: ReadingPhase::Idle,
             applied: None,
@@ -219,22 +222,41 @@ impl Watcher {
         if !self.enabled.load(Ordering::Relaxed) {
             self.live = None;
             self.hover = None;
+            self.empty_in = None;
             return;
         }
         let Some(uia) = &self.uia else {
             return;
         };
-        let Some((_, pid)) = foreground else {
+        let Some((window, pid)) = foreground else {
             // Parrot or the taskbar is in front: keep what was selected.
             return;
         };
-        let Some(text) = uia.selected_text(max_chars) else {
-            if self.live.take().is_some() {
-                debug!("Selection cleared");
+        let text = match uia.selection(max_chars) {
+            UiaSelection::Text(text) => text,
+            other => {
+                let empty = matches!(other, UiaSelection::Empty);
+                self.empty_in = empty.then_some(window);
+                if empty {
+                    // The app says nothing is selected now, so an older
+                    // snapshot is out of date.
+                    self.hover = None;
+                }
+                if self.live.take().is_some() {
+                    debug!("Selection cleared");
+                }
+                return;
             }
-            return;
         };
+        self.empty_in = None;
         let fingerprint = fingerprint(&text);
+        if self
+            .hover
+            .as_ref()
+            .is_some_and(|hover| hover.fingerprint != fingerprint)
+        {
+            self.hover = None;
+        }
         if self.live.as_ref().map(|s| s.fingerprint) == Some(fingerprint) {
             return;
         }
@@ -277,6 +299,7 @@ impl Watcher {
             .last_click
             .is_some_and(|last| now.duration_since(last) < CLICK_DEBOUNCE)
         {
+            debug!("Tray click ignored: too soon after the last one");
             return;
         }
         self.last_click = Some(now);
@@ -284,10 +307,6 @@ impl Watcher {
         // a newer selection later.
         let hover = self.hover.take();
 
-        // The menu already opened if the tray was set to show it.
-        if self.applied.as_ref().map(|v| v.left_click) == Some(LeftClick::Menu) {
-            return;
-        }
         // Entering the tray icon refreshed `live` too, so it's the newest;
         // the snapshot covers a click that took focus before the click event
         // got here.
@@ -314,22 +333,20 @@ impl Watcher {
                     speech.stop();
                 }
             }
-            _ => {}
+            (LeftClick::Read, None) | (LeftClick::TryRead, _) => self.read_unseen_selection(),
         }
     }
 
     /// "Read selection" in the tray menu. The menu took the keyboard focus,
-    /// so the selection seen before it opened is read. When none was seen
-    /// (watching is off, or the app doesn't report its selection), the app
-    /// that was in front gets the focus back and is asked to copy, as the
-    /// shortcut does.
+    /// so the selection seen before it opened is read, else the one the app
+    /// can still give.
     fn read_selection(&mut self) {
         let selection = self.live.clone().or(self.hover.take());
         debug!(
             "Tray menu reads the selection: {}",
             match &selection {
                 Some(selection) => format!("{} words seen", selection.words),
-                None => "none seen, copying".to_string(),
+                None => "none seen".to_string(),
             }
         );
         match selection {
@@ -338,19 +355,33 @@ impl Watcher {
                 self.reading_fingerprint = Some(selection.fingerprint);
                 self.last_phase = ReadingPhase::Preparing;
             }
-            None => {
-                if let Some(window) = self.last_window {
-                    let window = HWND(window as *mut std::ffi::c_void);
-                    // SAFETY: plain Win32 calls on a handle that is checked first.
-                    unsafe {
-                        if IsWindow(Some(window)).as_bool() {
-                            let _ = SetForegroundWindow(window);
-                        }
-                    }
+            None => self.read_unseen_selection(),
+        }
+    }
+
+    /// Reads a selection the watcher didn't see. When the app reports its
+    /// text and nothing is selected, there is nothing to read: copying would
+    /// only send Ctrl+C to it, which stops the running program in a
+    /// terminal. Otherwise (the app doesn't report its text, or watching is
+    /// off) the app that was in front gets the focus back and is asked to
+    /// copy, as the shortcut does.
+    fn read_unseen_selection(&mut self) {
+        if self.empty_in.is_some() && self.empty_in == self.last_window {
+            debug!("Nothing is selected in the app in front");
+            crate::overlay::show_nothing_selected(&self.app);
+            return;
+        }
+        debug!("No selection seen, copying");
+        if let Some(window) = self.last_window {
+            let window = HWND(window as *mut std::ffi::c_void);
+            // SAFETY: plain Win32 calls on a handle that is checked first.
+            unsafe {
+                if IsWindow(Some(window)).as_bool() {
+                    let _ = SetForegroundWindow(window);
                 }
-                actions::read_selection(&self.app);
             }
         }
+        actions::read_selection(&self.app);
     }
 
     /// Follows speech and shows the right icon, tooltip and click behavior.
@@ -380,10 +411,6 @@ impl Watcher {
         }
         if old.as_ref().map(|v| &v.tooltip) != Some(&view.tooltip) {
             let _ = tray.set_tooltip(Some(&view.tooltip));
-        }
-        let menu_on_left_click = view.left_click == LeftClick::Menu;
-        if old.as_ref().map(|v| v.left_click == LeftClick::Menu) != Some(menu_on_left_click) {
-            let _ = tray.set_show_menu_on_left_click(menu_on_left_click);
         }
         self.applied = Some(view);
     }
@@ -441,9 +468,27 @@ fn foreground_window_to_watch() -> Option<(isize, u32)> {
     }
 }
 
+/// What UI Automation says about the focused app's selection.
+enum UiaSelection {
+    Text(String),
+    /// The app reports its text, and nothing is selected.
+    Empty,
+    /// The app doesn't report its text, so there may be a selection.
+    Unknown,
+}
+
+/// The text patterns that may hold the focused element's selection: its own
+/// and its ancestors' up to the page or document it is in. Walking up costs
+/// one call per level, so the list is kept while focus stays put.
+struct PatternCache {
+    focused: IUIAutomationElement,
+    patterns: Vec<IUIAutomationTextPattern>,
+}
+
 struct Uia {
     automation: IUIAutomation,
     walker: Option<IUIAutomationTreeWalker>,
+    cache: std::cell::RefCell<Option<PatternCache>>,
 }
 
 impl Uia {
@@ -460,52 +505,122 @@ impl Uia {
                 let _ = automation2.SetTransactionTimeout(UIA_TIMEOUT_MS);
             }
             let walker = automation.ControlViewWalker().ok();
-            Ok(Self { automation, walker })
+            Ok(Self {
+                automation,
+                walker,
+                cache: std::cell::RefCell::new(None),
+            })
         }
     }
 
-    /// The focused element's selected text, trimmed, or `None` when it has
-    /// no text pattern or nothing is selected.
-    fn selected_text(&self, max_chars: i32) -> Option<String> {
+    /// The focused element's selection. In a web page focus often sits on a
+    /// link or a widget that has no text of its own while the selection is
+    /// in the page around it, so the ancestors up to the document are asked
+    /// too.
+    fn selection(&self, max_chars: i32) -> UiaSelection {
         // SAFETY: calls on valid COM interfaces from the thread that made them.
-        unsafe {
-            let mut element: IUIAutomationElement = self.automation.GetFocusedElement().ok()?;
-            if element.CurrentProcessId().ok()? as u32 == std::process::id() {
-                return None;
+        let focused = match unsafe { self.automation.GetFocusedElement() } {
+            Ok(focused) => focused,
+            Err(_) => return UiaSelection::Unknown,
+        };
+        // SAFETY: as above.
+        if unsafe { focused.CurrentProcessId() }
+            .map_or(true, |pid| pid as u32 == std::process::id())
+        {
+            return UiaSelection::Unknown;
+        }
+        let mut cache = self.cache.borrow_mut();
+        // SAFETY: as above.
+        let same_focus = cache.as_ref().is_some_and(|cache| unsafe {
+            self.automation
+                .CompareElements(&cache.focused, &focused)
+                .is_ok_and(|same| same.as_bool())
+        });
+        if !same_focus {
+            *cache = Some(PatternCache {
+                patterns: self.text_patterns(&focused),
+                focused,
+            });
+        }
+        let patterns = &cache.as_ref().expect("cache was just filled").patterns;
+        if patterns.is_empty() {
+            return UiaSelection::Unknown;
+        }
+        let mut answered = false;
+        for pattern in patterns {
+            match selected_text(pattern, max_chars) {
+                Some(UiaSelection::Text(text)) => return UiaSelection::Text(text),
+                Some(_) => answered = true,
+                None => {}
             }
-            let mut steps = 0;
-            let pattern = loop {
+        }
+        if answered {
+            UiaSelection::Empty
+        } else {
+            // The element went away: look again next time.
+            *cache = None;
+            UiaSelection::Unknown
+        }
+    }
+
+    /// The text patterns of `element` and its ancestors, up to and including
+    /// the first document (a web page, a text editor's document).
+    fn text_patterns(&self, element: &IUIAutomationElement) -> Vec<IUIAutomationTextPattern> {
+        let mut patterns = Vec::new();
+        let mut element = element.clone();
+        for _ in 0..MAX_ANCESTORS {
+            // SAFETY: calls on valid COM interfaces from the thread that made them.
+            unsafe {
                 if let Ok(pattern) =
                     element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
                 {
-                    break pattern;
+                    patterns.push(pattern);
                 }
-                steps += 1;
-                if steps > MAX_PARENT_STEPS {
-                    return None;
+                if element.CurrentControlType() == Ok(UIA_DocumentControlTypeId) {
+                    break;
                 }
-                element = self.walker.as_ref()?.GetParentElement(&element).ok()?;
-            };
-            let ranges = pattern.GetSelection().ok()?;
-            let mut text = String::new();
-            for i in 0..ranges.Length().ok()? {
-                let Ok(range) = ranges.GetElement(i) else {
-                    continue;
+                let Some(parent) = self
+                    .walker
+                    .as_ref()
+                    .and_then(|walker| walker.GetParentElement(&element).ok())
+                else {
+                    break;
                 };
-                let Ok(part) = range.GetText(max_chars) else {
-                    continue;
-                };
-                let part = part.to_string();
-                if part.trim().is_empty() {
-                    continue;
-                }
-                if !text.is_empty() {
-                    text.push('\n');
-                }
-                text.push_str(&part);
+                element = parent;
             }
-            let text = text.trim();
-            (!text.is_empty()).then(|| text.to_string())
         }
+        patterns
+    }
+}
+
+/// The pattern's selected text, trimmed: `Text`, or `Empty` when nothing is
+/// selected. `None` when the app didn't answer.
+fn selected_text(pattern: &IUIAutomationTextPattern, max_chars: i32) -> Option<UiaSelection> {
+    // SAFETY: calls on valid COM interfaces from the thread that made them.
+    unsafe {
+        let ranges = pattern.GetSelection().ok()?;
+        let mut text = String::new();
+        for i in 0..ranges.Length().ok()? {
+            let Ok(range) = ranges.GetElement(i) else {
+                continue;
+            };
+            let Ok(part) = range.GetText(max_chars) else {
+                continue;
+            };
+            let part = part.to_string();
+            if part.trim().is_empty() {
+                continue;
+            }
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&part);
+        }
+        let text = text.trim();
+        Some(if text.is_empty() {
+            UiaSelection::Empty
+        } else {
+            UiaSelection::Text(text.to_string())
+        })
     }
 }

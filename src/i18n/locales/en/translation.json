@@ -246,6 +246,7 @@
   },
   "overlay": {
     "processing": "Preparing speech...",
+    "nothingSelected": "Nothing selected",
     "stop": "Stop",
     "pause": "Pause",
     "resume": "Resume",

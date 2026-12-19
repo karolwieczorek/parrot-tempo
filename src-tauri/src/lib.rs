@@ -221,9 +221,9 @@ fn initialize_core_logic(
     let initial_icon_path = tray::get_icon_path(initial_theme);
 
     let tray_builder = TrayIconBuilder::new();
-    // On Windows a left click reads the selection or pauses; the selection
-    // watcher switches the menu back on for left clicks when there's
-    // nothing to read. A right click always opens the menu.
+    // On Windows a left click reads the selection (or pauses and resumes)
+    // and a right click opens the menu. Elsewhere a left click opens the
+    // menu too.
     #[cfg(windows)]
     let tray_builder =
         tray_builder
@@ -256,7 +256,7 @@ fn initialize_core_logic(
             )
             .unwrap(),
         )
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(cfg!(not(windows)))
         .icon_as_template(true)
         .on_menu_event(|app, event| tray_menu::handle_event(app, event.id.as_ref()))
         .build(app_handle)

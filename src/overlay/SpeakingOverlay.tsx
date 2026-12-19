@@ -13,7 +13,7 @@ import { commands } from "@/bindings";
 import { PixelParrot } from "./PixelParrot";
 import "./SpeakingOverlay.css";
 
-type OverlayState = "processing" | "speaking";
+type OverlayState = "processing" | "speaking" | "nothing-selected";
 
 interface ShowPayload {
   state: OverlayState;
@@ -126,7 +126,8 @@ export default function SpeakingOverlay() {
     const listeners: Promise<UnlistenFn>[] = [
       listen<ShowPayload>("show-overlay", ({ payload }) => {
         setState(payload.state);
-        if (payload.state === "processing") {
+        // A new reading, or the "Nothing selected" notice: start clean.
+        if (payload.state !== "speaking") {
           clearTimers();
           setPaused(false);
           setProgress(null);
@@ -163,7 +164,10 @@ export default function SpeakingOverlay() {
   }, []);
 
   const speaking = state === "speaking";
-  const preparing = !speaking || (progress?.preparing ?? false);
+  // A short notice that there was no selection to read: no controls.
+  const nothingSelected = state === "nothing-selected";
+  const preparing =
+    !nothingSelected && (!speaking || (progress?.preparing ?? false));
 
   const togglePause = useCallback(async () => {
     const result = await commands.toggleTtsPause();
@@ -295,13 +299,20 @@ export default function SpeakingOverlay() {
     >
       <div className="pill" aria-hidden={expanded}>
         <PixelParrot />
-        <p className="overlay-text" data-dim={preparing || paused}>
-          {preparing ? t("overlay.processing") : text}
+        <p
+          className="overlay-text"
+          data-dim={preparing || paused || nothingSelected}
+        >
+          {nothingSelected
+            ? t("overlay.nothingSelected")
+            : preparing
+              ? t("overlay.processing")
+              : text}
         </p>
         {preparing && (
           <span className="speed-chip small">{formatSpeed(speed)}</span>
         )}
-        <div className="controls">
+        <div className="controls" hidden={nothingSelected}>
           <button
             type="button"
             className="control"

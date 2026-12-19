@@ -155,6 +155,10 @@
   gap: 2px;
 }
 
+.controls[hidden] {
+  display: none;
+}
+
 .control {
   flex-shrink: 0;
   width: 32px;

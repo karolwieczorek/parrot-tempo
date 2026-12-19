@@ -236,6 +236,7 @@ fn speak_copied_selection(
                     return;
                 }
                 debug!("No selected text found for TTS hotkey");
+                crate::overlay::show_nothing_selected(&app_handle);
                 let _ = app_handle.emit("tts-no-selection", ());
             }
         }

@@ -44,7 +44,7 @@ pub fn get_icon_path(theme: AppTheme) -> &'static str {
 /// What the tray icon shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayIconKind {
-    /// The parrot: nothing to read, a click opens the menu.
+    /// The parrot: no selection seen, a click still tries to read one.
     Parrot,
     /// A play button: another app has a selection, a click reads it.
     Play,
@@ -57,8 +57,11 @@ pub enum TrayIconKind {
 /// What a left click on the tray icon does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeftClick {
-    Menu,
+    /// Read the selection that was seen.
     Read,
+    /// Read a selection that wasn't seen, if the app can give one. The menu
+    /// is on the right button.
+    TryRead,
     TogglePause,
     Stop,
 }
@@ -106,7 +109,7 @@ pub fn tray_view(
             return TrayView {
                 icon: TrayIconKind::Parrot,
                 tooltip: IDLE_TOOLTIP.to_string(),
-                left_click: LeftClick::Menu,
+                left_click: LeftClick::TryRead,
             }
         }
         // Nothing plays yet, so there's nothing to pause: a click cancels.
@@ -222,11 +225,11 @@ mod tests {
     }
 
     #[test]
-    fn idle_without_selection_is_the_parrot_and_opens_the_menu() {
+    fn idle_without_selection_is_the_parrot_and_still_tries_to_read() {
         let view = tray_view(ReadingPhase::Idle, None, None);
         assert_eq!(view.icon, TrayIconKind::Parrot);
         assert_eq!(view.tooltip, "Parrot Tempo");
-        assert_eq!(view.left_click, LeftClick::Menu);
+        assert_eq!(view.left_click, LeftClick::TryRead);
     }
 
     #[test]
