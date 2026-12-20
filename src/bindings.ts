@@ -201,9 +201,21 @@ async getAvailableModels() : Promise<Result<ModelInfo[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async downloadModel(modelId: string) : Promise<Result<null, string>> {
+async downloadModel(modelId: string, licenseAccepted: boolean) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("download_model", { modelId }) };
+    return { status: "ok", data: await TAURI_INVOKE("download_model", { modelId, licenseAccepted }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The text of the license the model's weights come under, or `None` for a
+ * model that needs no license acceptance.
+ */
+async getModelLicense(modelId: string) : Promise<Result<string | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_model_license", { modelId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -523,6 +535,16 @@ export type ModelInfo = { id: string; name: string; description: string;
  * Directory name under the models directory.
  */
 filename: string; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; engine_type: EngineType; accuracy_score: number; speed_score: number; is_recommended: boolean; supported_languages: string[]; 
+/**
+ * The model's weights come under a license the user has to accept before
+ * the first download. `get_model_license` returns its text.
+ */
+requires_license_acceptance: boolean; 
+/**
+ * The model's `LICENSE` file is on disk: the license was accepted for the
+ * files that are there, so a download resumes or repairs without asking.
+ */
+license_installed: boolean; 
 /**
  * The files that make up the model, each downloaded into the model directory.
  */

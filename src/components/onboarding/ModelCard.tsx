@@ -1,6 +1,13 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Download, Globe, Loader2, Trash2 } from "lucide-react";
+import {
+  Check,
+  Download,
+  Globe,
+  Loader2,
+  ScrollText,
+  Trash2,
+} from "lucide-react";
 import type { ModelInfo } from "@/bindings";
 import { formatModelSize } from "../../lib/utils/format";
 import { languageName } from "../../lib/utils/languageName";
@@ -19,6 +26,8 @@ interface ModelCardProps {
   onDownload?: (modelId: string) => void;
   onDelete?: (modelId: string) => void;
   onCancel?: (modelId: string) => void;
+  /** Shows "View license" on an installed model that came with a license. */
+  onViewLicense?: (modelId: string) => void;
   downloadProgress?: number;
   downloadSpeed?: number; // MB/s
   showRecommended?: boolean;
@@ -33,6 +42,7 @@ const ModelCard: React.FC<ModelCardProps> = ({
   onDownload,
   onDelete,
   onCancel,
+  onViewLicense,
   downloadProgress,
   downloadSpeed,
   showRecommended = true,
@@ -75,6 +85,16 @@ const ModelCard: React.FC<ModelCardProps> = ({
     } else {
       onSelect(model.id);
     }
+  };
+
+  const isInstalled = status === "available" || status === "active";
+  const showViewLicense =
+    isInstalled && model.requires_license_acceptance && !!onViewLicense;
+  const showDelete = isInstalled && !!onDelete;
+
+  const handleViewLicense = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onViewLicense?.(model.id);
   };
 
   const handleDelete = (e: React.MouseEvent) => {
@@ -170,17 +190,35 @@ const ModelCard: React.FC<ModelCardProps> = ({
             <span>{formatModelSize(Number(model.size_mb))}</span>
           </span>
         )}
-        {onDelete && (status === "available" || status === "active") && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleDelete}
-            title={t("modelSelector.deleteModel", { modelName: model.name })}
-            className="flex items-center gap-1.5 ml-auto text-logo-primary/85 hover:text-logo-primary hover:bg-logo-primary/10"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>{t("common.delete")}</span>
-          </Button>
+        {(showViewLicense || showDelete) && (
+          <div className="flex items-center gap-1 ml-auto">
+            {showViewLicense && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleViewLicense}
+                onKeyDown={(e) => e.stopPropagation()}
+                className="flex items-center gap-1.5 text-text/60 hover:text-text"
+              >
+                <ScrollText className="w-3.5 h-3.5" />
+                <span>{t("settings.models.license.view")}</span>
+              </Button>
+            )}
+            {showDelete && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleDelete}
+                title={t("modelSelector.deleteModel", {
+                  modelName: model.name,
+                })}
+                className="flex items-center gap-1.5 text-logo-primary/85 hover:text-logo-primary hover:bg-logo-primary/10"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t("common.delete")}</span>
+              </Button>
+            )}
+          </div>
         )}
       </div>
 

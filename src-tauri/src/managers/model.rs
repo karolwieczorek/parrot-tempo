@@ -20,6 +20,14 @@ pub enum EngineType {
     Supertonic,
 }
 
+/// The license file a model that needs license acceptance ships with. It is
+/// the model's first component, so it lands before any weights do.
+pub const LICENSE_FILENAME: &str = "LICENSE";
+
+/// Supertonic 3's license (BigScience OpenRAIL-M), byte for byte the `LICENSE`
+/// file of the pinned revision.
+const SUPERTONIC_LICENSE: &str = include_str!("../../licenses/supertonic-3/LICENSE");
+
 /// A single file that must be downloaded as part of a multi-file model.
 #[derive(Debug, Clone, Serialize, Type)]
 pub struct ModelComponent {
@@ -52,6 +60,12 @@ pub struct ModelInfo {
     pub speed_score: f32,     // 0.0 to 1.0, higher is faster
     pub is_recommended: bool, // Whether this is the recommended model for new users
     pub supported_languages: Vec<String>, // Languages this model supports
+    /// The model's weights come under a license the user has to accept before
+    /// the first download. `get_model_license` returns its text.
+    pub requires_license_acceptance: bool,
+    /// The model's `LICENSE` file is on disk: the license was accepted for the
+    /// files that are there, so a download resumes or repairs without asking.
+    pub license_installed: bool,
     /// The files that make up the model, each downloaded into the model directory.
     pub components: Vec<ModelComponent>,
 }
@@ -85,8 +99,9 @@ impl ModelManager {
         }
 
         let mut available_models = HashMap::new();
-        let kokoro = kokoro_model();
-        available_models.insert(kokoro.id.clone(), kokoro);
+        for model in [kokoro_model(), supertonic_model()] {
+            available_models.insert(model.id.clone(), model);
+        }
 
         let manager = Self {
             app_handle: app_handle.clone(),
@@ -124,6 +139,14 @@ impl ModelManager {
         models.get(model_id).cloned()
     }
 
+    /// The text of the license a model's weights come under, bundled with the
+    /// app. `None` for a model that needs no license acceptance.
+    pub fn license_text(&self, model_id: &str) -> Option<&'static str> {
+        self.get_model_info(model_id)
+            .as_ref()
+            .and_then(bundled_license)
+    }
+
     fn update_download_status(&self) -> Result<()> {
         // A model is downloading while its download holds a cancel flag that
         // hasn't been set.
@@ -141,11 +164,8 @@ impl ModelManager {
             model.is_downloading = downloading.contains(&model.id);
             // Ready when every component, or an older file it replaces, is on disk.
             let model_dir = self.models_dir.join(&model.filename);
-            model.is_downloaded = !model.components.is_empty()
-                && model
-                    .components
-                    .iter()
-                    .all(|c| component_present(&model_dir, c));
+            model.is_downloaded = is_installed(model, &model_dir);
+            model.license_installed = license_installed(model, &model_dir);
             // Combined size of any in-progress component downloads.
             model.partial_size = model
                 .components
@@ -187,7 +207,12 @@ impl ModelManager {
         if settings.selected_model.is_empty() {
             // Find the first available (downloaded) model
             let models = self.available_models.lock().unwrap();
-            if let Some(available_model) = models.values().find(|model| model.is_downloaded) {
+            // The recommended model wins when several are downloaded.
+            if let Some(available_model) = models
+                .values()
+                .filter(|model| model.is_downloaded)
+                .max_by_key(|model| model.is_recommended)
+            {
                 info!(
                     "Auto-selecting model: {} ({})",
                     available_model.id, available_model.name
@@ -205,7 +230,10 @@ impl ModelManager {
         Ok(())
     }
 
-    pub async fn download_model(&self, model_id: &str) -> Result<()> {
+    /// Downloads the model's missing files. `license_accepted` says the user
+    /// accepted the model's license for this download; a model that needs
+    /// acceptance is refused without it unless its `LICENSE` is already on disk.
+    pub async fn download_model(&self, model_id: &str, license_accepted: bool) -> Result<()> {
         let model_info = {
             let models = self.available_models.lock().unwrap();
             models.get(model_id).cloned()
@@ -219,6 +247,7 @@ impl ModelManager {
         }
 
         let model_dir = self.models_dir.join(&model_info.filename);
+        check_license_accepted(&model_info, &model_dir, license_accepted)?;
         // Single cancellation flag shared across all component downloads
         let (download, cancel_flag) = self.begin_download(model_id)?;
         fs::create_dir_all(&model_dir)?;
@@ -244,6 +273,11 @@ impl ModelManager {
                     .map(|m| m.len())
                     .unwrap_or(component.size_mb * 1024 * 1024);
                 continue;
+            }
+
+            // Components may live in subdirectories of the model directory.
+            if let Some(parent) = final_path.parent() {
+                fs::create_dir_all(parent)?;
             }
 
             // Resume from partial file if one exists.
@@ -411,6 +445,7 @@ impl ModelManager {
             let mut models = self.available_models.lock().unwrap();
             if let Some(model) = models.get_mut(model_id) {
                 model.is_downloaded = true;
+                model.license_installed = model.requires_license_acceptance;
                 model.partial_size = 0;
             }
         }
@@ -463,7 +498,8 @@ impl ModelManager {
 
         for model in pending {
             info!("Downloading a newer version of {}", model.id);
-            if let Err(e) = self.download_model(&model.id).await {
+            // Never counts as acceptance: an installed model has its LICENSE.
+            if let Err(e) = self.download_model(&model.id, false).await {
                 warn!("Couldn't download a newer version of {}: {}", model.id, e);
                 continue;
             }
@@ -491,6 +527,7 @@ impl ModelManager {
             return Err(anyhow::anyhow!("No model files found to delete"));
         }
         info!("Deleting model directory at: {:?}", model_dir);
+        // Takes the LICENSE along, so the next download asks for acceptance.
         fs::remove_dir_all(&model_dir)?;
 
         self.update_download_status()?;
@@ -576,6 +613,8 @@ fn kokoro_model() -> ModelInfo {
         speed_score: 0.85,
         is_recommended: true,
         supported_languages: kokoro_languages(),
+        requires_license_acceptance: false,
+        license_installed: false,
         components: vec![
             ModelComponent {
                 url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_uint8.onnx".to_string(),
@@ -597,6 +636,180 @@ fn kokoro_model() -> ModelInfo {
             },
         ],
     }
+}
+
+/// Supertonic 3 from supertone-oss-archive/supertonic-3, pinned to one
+/// revision because the project is archived upstream. Files keep the
+/// repository's layout (`onnx/`, `voice_styles/`). The weights are
+/// OpenRAIL-M, so `LICENSE` comes first and the download needs acceptance.
+fn supertonic_model() -> ModelInfo {
+    const REVISION: &str = "aafc6e32416a594460b32413efc49d7fe4ce6d46";
+    // (path in the repository and in the model directory, size in MB, SHA-256)
+    const FILES: [(&str, u64, &str); 17] = [
+        (
+            LICENSE_FILENAME,
+            0,
+            "0d944a9110fed9a9602d60e0423a272903e7bd21ab060490774efc77c2275e9f",
+        ),
+        (
+            "onnx/tts.json",
+            0,
+            "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09",
+        ),
+        (
+            "onnx/unicode_indexer.json",
+            0,
+            "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f",
+        ),
+        (
+            "voice_styles/F1.json",
+            0,
+            "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2",
+        ),
+        (
+            "voice_styles/F2.json",
+            0,
+            "7c722c6a72707b1a77f035d67f0d1351ba187738e06f7683e8c72b1df3477fc6",
+        ),
+        (
+            "voice_styles/F3.json",
+            0,
+            "12f6ef2573baa2defa1128069cb59f203e3ab67c92af77b42df8a0e3a2f7c6ab",
+        ),
+        (
+            "voice_styles/F4.json",
+            0,
+            "c2fa764c1225a76dfc3e2c73e8aa4f70d9ee48793860eb34c295fff01c2e032b",
+        ),
+        (
+            "voice_styles/F5.json",
+            0,
+            "45966e73316415626cf41a7d1c6f3b4c70dbc1ba2bee5c1978ef0ce33244fc8d",
+        ),
+        (
+            "voice_styles/M1.json",
+            0,
+            "e35604687f5d23694b8e91593a93eec0e4eca6c0b02bb8ed69139ab2ea6b0a5b",
+        ),
+        (
+            "voice_styles/M2.json",
+            0,
+            "b76cbf62bac707c710cf0ae5aba5e31eea1a6339a9734bfae33ab98499534a50",
+        ),
+        (
+            "voice_styles/M3.json",
+            0,
+            "ea1ac35ccb91b0d7ecad533a2fbd0eec10c91513d8951e3b25fbba99954e159b",
+        ),
+        (
+            "voice_styles/M4.json",
+            0,
+            "ca8eefad4fcd989c9379032ff3e50738adc547eeb5e221b82593a6d7b3bac303",
+        ),
+        (
+            "voice_styles/M5.json",
+            0,
+            "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2",
+        ),
+        (
+            "onnx/duration_predictor.onnx",
+            4,
+            "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db",
+        ),
+        (
+            "onnx/text_encoder.onnx",
+            35,
+            "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff",
+        ),
+        (
+            "onnx/vocoder.onnx",
+            97,
+            "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba",
+        ),
+        (
+            "onnx/vector_estimator.onnx",
+            245,
+            "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c",
+        ),
+    ];
+
+    ModelInfo {
+        id: "supertonic-3".to_string(),
+        name: "Supertonic 3".to_string(),
+        description: "Reads 31 languages with 10 voices".to_string(),
+        filename: "supertonic-3".to_string(),
+        size_mb: 383,
+        is_downloaded: false,
+        is_downloading: false,
+        partial_size: 0,
+        engine_type: EngineType::Supertonic,
+        accuracy_score: 0.0,
+        speed_score: 0.0,
+        is_recommended: false,
+        supported_languages: supertonic_languages(),
+        requires_license_acceptance: true,
+        license_installed: false,
+        components: FILES
+            .iter()
+            .map(|(path, size_mb, sha256)| ModelComponent {
+                url: format!(
+                    "https://huggingface.co/supertone-oss-archive/supertonic-3/resolve/{REVISION}/{path}"
+                ),
+                filename: path.to_string(),
+                size_mb: *size_mb,
+                sha256: Some(sha256.to_string()),
+                replaces: Vec::new(),
+            })
+            .collect(),
+    }
+}
+
+/// The bundled text of the license a model needs accepted, if it needs one.
+fn bundled_license(model: &ModelInfo) -> Option<&'static str> {
+    if !model.requires_license_acceptance {
+        return None;
+    }
+    match model.engine_type {
+        EngineType::Supertonic => Some(SUPERTONIC_LICENSE),
+        EngineType::Kokoro => None,
+    }
+}
+
+/// True when the model needs license acceptance and its `LICENSE` is on disk.
+fn license_installed(model: &ModelInfo, model_dir: &Path) -> bool {
+    model.requires_license_acceptance && model_dir.join(LICENSE_FILENAME).is_file()
+}
+
+/// Ready when every component, or an older file it replaces, is on disk. The
+/// `LICENSE` of a model that needs acceptance is one of them, and is checked
+/// by name too, so weights without it never count as installed.
+fn is_installed(model: &ModelInfo, model_dir: &Path) -> bool {
+    !model.components.is_empty()
+        && model
+            .components
+            .iter()
+            .all(|c| component_present(model_dir, c))
+        && (!model.requires_license_acceptance || license_installed(model, model_dir))
+}
+
+/// Refuses to download a model that needs license acceptance unless this call
+/// carries it. With `LICENSE` on disk the license was accepted for the files
+/// already there, so resuming or repairing them needs no new acceptance.
+fn check_license_accepted(
+    model: &ModelInfo,
+    model_dir: &Path,
+    license_accepted: bool,
+) -> Result<()> {
+    if model.requires_license_acceptance
+        && !license_accepted
+        && !license_installed(model, model_dir)
+    {
+        anyhow::bail!(
+            "{} can only be downloaded after its license is accepted",
+            model.name
+        );
+    }
+    Ok(())
 }
 
 /// True when the component's file, or an older file it replaces, is on disk.
@@ -669,6 +882,187 @@ pub(crate) fn kokoro_languages() -> Vec<String> {
     .iter()
     .map(|l| l.to_string())
     .collect()
+}
+
+/// The 31 languages Supertonic 3 reads, by the codes it takes.
+pub(crate) fn supertonic_languages() -> Vec<String> {
+    [
+        "en", "ko", "ja", "ar", "bg", "cs", "da", "de", "el", "es", "et", "fi", "fr", "hi", "hr",
+        "hu", "id", "it", "lt", "lv", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "tr", "uk",
+        "vi",
+    ]
+    .iter()
+    .map(|l| l.to_string())
+    .collect()
+}
+
+#[cfg(test)]
+mod license_tests {
+    use super::*;
+
+    /// A fresh, empty model directory for one test.
+    fn test_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("parrot-license-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Writes an empty file for every component except those named in `skip`.
+    fn write_components(dir: &Path, model: &ModelInfo, skip: &[&str]) {
+        for c in &model.components {
+            if skip.contains(&c.filename.as_str()) {
+                continue;
+            }
+            let path = dir.join(&c.filename);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_fresh_download_is_refused_without_acceptance() {
+        let dir = test_dir("fresh");
+        let model = supertonic_model();
+        let refused = check_license_accepted(&model, &dir, false);
+        let accepted = check_license_accepted(&model, &dir, true);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(refused.is_err());
+        assert!(accepted.is_ok());
+    }
+
+    #[test]
+    fn a_model_directory_that_was_never_created_is_refused_too() {
+        let dir = test_dir("missing").join("not-there");
+        assert!(check_license_accepted(&supertonic_model(), &dir, false).is_err());
+    }
+
+    #[test]
+    fn a_model_without_a_license_downloads_without_acceptance() {
+        let dir = test_dir("kokoro");
+        let result = check_license_accepted(&kokoro_model(), &dir, false);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn resuming_with_the_license_on_disk_needs_no_acceptance() {
+        let dir = test_dir("resume");
+        let model = supertonic_model();
+        // A cancelled download: LICENSE landed first, weights are partial.
+        fs::write(dir.join(LICENSE_FILENAME), SUPERTONIC_LICENSE).unwrap();
+        fs::create_dir_all(dir.join("onnx")).unwrap();
+        fs::write(dir.join("onnx/vocoder.onnx.partial"), b"half").unwrap();
+        let result = check_license_accepted(&model, &dir, false);
+        let installed = is_installed(&model, &dir);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(result.is_ok());
+        assert!(!installed);
+    }
+
+    #[test]
+    fn repairing_an_install_that_kept_its_license_needs_no_acceptance() {
+        let dir = test_dir("repair");
+        let model = supertonic_model();
+        write_components(&dir, &model, &["voice_styles/F1.json"]);
+        let installed = is_installed(&model, &dir);
+        let result = check_license_accepted(&model, &dir, false);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(!installed);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn partial_files_without_the_license_still_need_acceptance() {
+        let dir = test_dir("partial-no-license");
+        let model = supertonic_model();
+        fs::write(dir.join(format!("{LICENSE_FILENAME}.partial")), b"Big").unwrap();
+        let result = check_license_accepted(&model, &dir, false);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn model_files_without_the_license_are_not_installed() {
+        let dir = test_dir("no-license");
+        let model = supertonic_model();
+        write_components(&dir, &model, &[LICENSE_FILENAME]);
+        let without = is_installed(&model, &dir);
+        let needs_acceptance = check_license_accepted(&model, &dir, false).is_err();
+        fs::write(dir.join(LICENSE_FILENAME), SUPERTONIC_LICENSE).unwrap();
+        let with = is_installed(&model, &dir);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(!without);
+        assert!(needs_acceptance);
+        assert!(with);
+    }
+
+    #[test]
+    fn deleting_the_model_files_brings_the_acceptance_back() {
+        let dir = test_dir("delete");
+        let model = supertonic_model();
+        write_components(&dir, &model, &[]);
+        let installed = is_installed(&model, &dir);
+        // What `delete_model` does to the model directory.
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(installed);
+        assert!(!dir.join(LICENSE_FILENAME).exists());
+        assert!(!license_installed(&model, &dir));
+        assert!(check_license_accepted(&model, &dir, false).is_err());
+    }
+
+    #[test]
+    fn the_bundled_license_is_the_file_that_gets_downloaded() {
+        use sha2::{Digest, Sha256};
+        let model = supertonic_model();
+        let bundled = bundled_license(&model).expect("Supertonic 3 bundles its license");
+        let license = &model.components[0];
+        assert_eq!(license.filename, LICENSE_FILENAME);
+        assert_eq!(
+            license.sha256.as_deref(),
+            Some(format!("{:x}", Sha256::digest(bundled.as_bytes())).as_str())
+        );
+    }
+
+    #[test]
+    fn every_model_that_needs_acceptance_bundles_its_license_first() {
+        for model in [kokoro_model(), supertonic_model()] {
+            assert_eq!(
+                bundled_license(&model).is_some(),
+                model.requires_license_acceptance,
+                "{}",
+                model.id
+            );
+            if model.requires_license_acceptance {
+                assert_eq!(model.components[0].filename, LICENSE_FILENAME);
+                assert!(
+                    !model.is_recommended,
+                    "onboarding offers recommended models"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn supertonic_files_are_pinned() {
+        let model = supertonic_model();
+        assert_eq!(model.components.len(), 17);
+        assert_eq!(model.supported_languages.len(), 31);
+        for c in &model.components {
+            assert!(
+                c.url.starts_with(
+                    "https://huggingface.co/supertone-oss-archive/supertonic-3/resolve/aafc6e32416a594460b32413efc49d7fe4ce6d46/"
+                ),
+                "{}",
+                c.url
+            );
+            assert!(c.url.ends_with(&c.filename));
+            let hash = c.sha256.as_ref().expect("files are pinned by hash");
+            assert_eq!(hash.len(), 64, "{}", c.filename);
+            assert!(hash.chars().all(|ch| ch.is_ascii_hexdigit()));
+        }
+    }
 }
 
 #[cfg(test)]
