@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::languages::{self, LanguagesView, ListError, SystemLanguage};
+use crate::managers::model::EngineType;
 use crate::managers::tts::TTSManager;
 use crate::settings::{self, AppSettings};
 
@@ -14,7 +15,7 @@ use crate::settings::{self, AppSettings};
 pub(crate) fn available_voices(app: &AppHandle) -> Vec<String> {
     let known = app
         .try_state::<Arc<TTSManager>>()
-        .map(|speech| speech.known_voices())
+        .map(|speech| speech.known_voices(&EngineType::Kokoro))
         .unwrap_or_default();
     if known.is_empty() {
         languages::standard_voices()

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::managers::history::HistoryManager;
-use crate::managers::model::{EngineType, ModelManager};
+use crate::managers::model::{EngineType, ModelInfo, ModelManager};
 use crate::managers::playback::{caption_index, SharedTimeline, Timeline, TimelineSource};
 use crate::overlay::{
     emit_overlay_progress, hide_speaking_overlay, show_overlay_caption, show_speaking_overlay,
@@ -66,18 +66,13 @@ struct ActiveSink {
 }
 
 pub struct TTSManager {
-    engine: Arc<Mutex<Option<TtsEngine>>>,
-    loaded_model_id: Arc<Mutex<Option<String>>>,
-    /// The voices of the model that loaded last, kept after it unloads.
-    known_voices: Arc<Mutex<Vec<String>>>,
+    engines: Arc<Engines>,
     /// The text read last, for reading it again.
     last_text: Mutex<Option<String>>,
     /// The saved language auto-detect read the last text in, by its code.
     last_auto_language: Arc<Mutex<Option<String>>>,
     app_handle: AppHandle,
     model_manager: Arc<ModelManager>,
-    is_loading: Arc<Mutex<bool>>,
-    loading_condvar: Arc<Condvar>,
     generation: Arc<AtomicU64>,
     active_request: Arc<AtomicU64>,
     lifecycle_state: Arc<AtomicU8>,
@@ -101,21 +96,17 @@ impl TTSManager {
         model_manager: Arc<ModelManager>,
         espeak_paths: (Option<PathBuf>, Option<PathBuf>),
     ) -> Result<Self> {
-        let engine = Arc::new(Mutex::new(None));
-        let is_loading = Arc::new(Mutex::new(false));
-        let loading_condvar = Arc::new(Condvar::new());
+        let engines = Arc::new(Engines::new());
         let generation = Arc::new(AtomicU64::new(0));
         let active_request = Arc::new(AtomicU64::new(0));
         let lifecycle_state = Arc::new(AtomicU8::new(TtsLifecycleState::Idle as u8));
         let current_sink = Arc::new(Mutex::new(None));
         let last_activity = Arc::new(AtomicU64::new(now_ms()));
         let shutdown_signal = Arc::new(AtomicBool::new(false));
-        let loaded_model_id = Arc::new(Mutex::new(None));
 
         // Spawn idle watcher thread
         {
-            let engine_clone = Arc::clone(&engine);
-            let loaded_model_id_clone = Arc::clone(&loaded_model_id);
+            let engines_clone = Arc::clone(&engines);
             let app_handle_clone = app_handle.clone();
             let last_activity_clone = Arc::clone(&last_activity);
             let shutdown_signal_clone = Arc::clone(&shutdown_signal);
@@ -148,14 +139,11 @@ impl TTSManager {
                         let last = last_activity_clone.load(Ordering::Relaxed);
                         let now = now_ms();
 
-                        if now.saturating_sub(last) > limit_seconds * 1000 {
-                            let is_loaded = engine_is_loaded(&engine_clone);
-                            if is_loaded {
-                                *engine_clone.lock().unwrap() = None;
-                                *loaded_model_id_clone.lock().unwrap() = None;
-                                emit_model_state(&app_handle_clone, "unloaded", None);
-                                info!("TTS model unloaded due to inactivity");
-                            }
+                        if now.saturating_sub(last) > limit_seconds * 1000
+                            && engines_clone.unload_all()
+                        {
+                            emit_model_state(&app_handle_clone, "unloaded", None);
+                            info!("TTS model unloaded due to inactivity");
                         }
                     }
                 }
@@ -164,15 +152,11 @@ impl TTSManager {
         }
 
         Ok(Self {
-            engine,
-            loaded_model_id,
-            known_voices: Arc::new(Mutex::new(Vec::new())),
+            engines,
             last_text: Mutex::new(None),
             last_auto_language: Arc::new(Mutex::new(None)),
             app_handle: app_handle.clone(),
             model_manager,
-            is_loading,
-            loading_condvar,
             generation,
             active_request,
             lifecycle_state,
@@ -231,36 +215,32 @@ impl TTSManager {
         true
     }
 
-    /// Kick off model loading in the background. No-op if already loading or loaded.
+    /// Kick off loading the engine the next request reads with, in the
+    /// background. No-op if it is already loading or loaded.
     pub fn initiate_model_load(&self) {
-        let mut is_loading = self.is_loading.lock().unwrap();
-        if *is_loading || engine_is_loaded(&self.engine) {
+        self.initiate_engine_load(request_engine());
+    }
+
+    /// Kick off loading one engine in the background. No-op if it is already
+    /// loading or loaded. Each engine loads when it is first asked for and
+    /// stays loaded next to the others.
+    pub fn initiate_engine_load(&self, engine_type: EngineType) {
+        if !self.engines.begin_loading(&engine_type) {
             return;
         }
-        *is_loading = true;
 
-        let engine = Arc::clone(&self.engine);
-        let is_loading_arc = Arc::clone(&self.is_loading);
-        let condvar = Arc::clone(&self.loading_condvar);
+        let engines = Arc::clone(&self.engines);
         let app_handle = self.app_handle.clone();
         let model_manager = Arc::clone(&self.model_manager);
-        let loaded_model_id = Arc::clone(&self.loaded_model_id);
-        let known_voices = Arc::clone(&self.known_voices);
-        let model_id = selected_model_id(&self.app_handle);
         let espeak_ng_path = self.espeak_ng_path.clone();
         let espeak_ng_data_path = self.espeak_ng_data_path.clone();
 
         thread::spawn(move || {
-            // Resolve human-readable name from ModelManager; fall back to ID if missing.
-            let model_info = model_manager.get_model_info(&model_id);
+            let model_info = model_for_engine(&model_manager, &app_handle, &engine_type);
             let model_name = model_info
                 .as_ref()
                 .map(|info| info.name.clone())
-                .unwrap_or_else(|| model_id.clone());
-            let engine_type = model_info
-                .as_ref()
-                .map(|info| info.engine_type.clone())
-                .unwrap_or(EngineType::Kokoro);
+                .unwrap_or_else(|| format!("{engine_type:?}"));
 
             let model_dir = match model_info
                 .as_ref()
@@ -272,11 +252,11 @@ impl TTSManager {
                 Err(e) => {
                     error!("{}", e);
                     let _ = app_handle.emit("tts-error", e.clone());
-                    *is_loading_arc.lock().unwrap() = false;
-                    condvar.notify_all();
+                    engines.finish_loading(&engine_type, None);
                     return;
                 }
             };
+            let model_id = model_info.map(|info| info.id).unwrap_or_default();
 
             info!("Loading {} model from {:?}", model_name, model_dir);
             emit_model_state(&app_handle, "loading_started", None);
@@ -295,17 +275,14 @@ impl TTSManager {
                         e
                     );
                     error!("{}", engine_error);
-                    *engine.lock().unwrap() = None;
-                    *loaded_model_id.lock().unwrap() = None;
+                    engines.finish_loading(&engine_type, None);
                     Some(engine_error)
                 }
                 Ok(mut loaded) => {
-                    info!("Warming up {} pipeline (espeak-ng + ORT)...", model_name);
+                    info!("Warming up {} pipeline...", model_name);
                     let warmup_voice = loaded.default_voice();
-                    let _ = loaded.synthesize("Hello.", &warmup_voice, 1.0);
-                    *known_voices.lock().unwrap() = tidy_voices(loaded.list_voices());
-                    *engine.lock().unwrap() = Some(loaded);
-                    *loaded_model_id.lock().unwrap() = Some(model_id.clone());
+                    let _ = loaded.synthesize("Hello.", &warmup_voice, WARMUP_LANGUAGE, 1.0);
+                    engines.finish_loading(&engine_type, Some((loaded, model_id)));
                     None
                 }
             };
@@ -318,8 +295,6 @@ impl TTSManager {
                 info!("{} model loaded successfully", model_name);
                 emit_model_state(&app_handle, "loaded", None);
             }
-            *is_loading_arc.lock().unwrap() = false;
-            condvar.notify_all();
         });
     }
 
@@ -333,27 +308,27 @@ impl TTSManager {
         debug!("TTS playback stopped");
     }
 
+    /// Whether any engine is loaded and free to synthesize.
     pub fn is_model_loaded(&self) -> bool {
-        engine_is_loaded(&self.engine)
+        self.engines.any_in_slot()
     }
 
     /// Whether a model is loaded, for the tray menu. Unlike
     /// `is_model_loaded` this stays true while a sentence is synthesized,
     /// when the engine is out of its slot.
     pub fn has_loaded_model(&self) -> bool {
-        self.loaded_model_id
-            .lock()
-            .map(|id| id.is_some())
-            .unwrap_or(false)
+        self.engines.has_loaded_model()
     }
 
-    /// The voices of the model that loaded last, sorted. Empty until a model
-    /// has loaded.
-    pub fn known_voices(&self) -> Vec<String> {
-        self.known_voices
-            .lock()
-            .map(|voices| voices.clone())
-            .unwrap_or_default()
+    /// Whether the model with this id is the one an engine has loaded.
+    pub fn is_model_id_loaded(&self, model_id: &str) -> bool {
+        self.engines.is_model_id_loaded(model_id)
+    }
+
+    /// The voices of the model that `engine_type` loaded last, sorted, kept
+    /// after it unloads. Empty until that engine has loaded a model.
+    pub fn known_voices(&self, engine_type: &EngineType) -> Vec<String> {
+        self.engines.known_voices(engine_type)
     }
 
     /// The text read last, even if its reading was stopped.
@@ -376,19 +351,20 @@ impl TTSManager {
         self.last_auto_language.lock().ok()?.clone()
     }
 
-    /// Returns the loaded model's id, `None` when nothing is loaded.
+    /// The id of the model the engine that reads requests has loaded,
+    /// `None` when it isn't loaded.
     pub fn get_current_model(&self) -> Option<String> {
-        if self.is_model_loaded() {
-            self.loaded_model_id.lock().unwrap().clone()
+        let engine_type = request_engine();
+        if self.engines.is_loaded(&engine_type) {
+            self.engines.loaded_model(&engine_type)
         } else {
             None
         }
     }
 
-    /// Unload the engine from memory and emit a model-state-changed event.
+    /// Unload every engine from memory and emit a model-state-changed event.
     pub fn unload_model(&self) {
-        *self.engine.lock().unwrap() = None;
-        *self.loaded_model_id.lock().unwrap() = None;
+        self.engines.unload_all();
         emit_model_state(&self.app_handle, "unloaded", None);
         info!("TTS model unloaded");
     }
@@ -434,9 +410,9 @@ impl TTSManager {
         self.last_activity.store(now_ms(), Ordering::Relaxed);
         self.remember_text(&text);
 
-        let engine = Arc::clone(&self.engine);
-        let is_loading = Arc::clone(&self.is_loading);
-        let condvar = Arc::clone(&self.loading_condvar);
+        let engine_type = request_engine();
+        let engines = Arc::clone(&self.engines);
+        let engine = self.engines.slot(&engine_type);
         let generation = Arc::clone(&self.generation);
         let active_request = Arc::clone(&self.active_request);
         let lifecycle_state = Arc::clone(&self.lifecycle_state);
@@ -463,12 +439,7 @@ impl TTSManager {
                 }
             };
 
-            {
-                let mut loading = is_loading.lock().unwrap();
-                while *loading {
-                    loading = condvar.wait(loading).unwrap();
-                }
-            }
+            engines.wait_while_loading(&engine_type);
 
             if !request_is_active(&generation, &active_request, request_id) {
                 return;
@@ -584,8 +555,16 @@ impl TTSManager {
                 let engine = Arc::clone(&engine);
                 let generation = Arc::clone(&generation);
                 let voice = selected_voice.clone();
+                let language_code = language.code;
                 thread::spawn(move || {
-                    generate_pieces(&timeline, &engine, &voice, &generation, request_id)
+                    generate_pieces(
+                        &timeline,
+                        &engine,
+                        &voice,
+                        language_code,
+                        &generation,
+                        request_id,
+                    )
                 })
             };
 
@@ -817,8 +796,9 @@ fn close_timeline(timeline: &SharedTimeline) {
 /// or replaced, the timeline is closed, or synthesis fails.
 fn generate_pieces(
     timeline: &SharedTimeline,
-    engine: &Arc<Mutex<Option<TtsEngine>>>,
+    engine: &EngineSlot,
     voice: &str,
+    language: &str,
     generation: &AtomicU64,
     request_id: u64,
 ) {
@@ -850,12 +830,12 @@ fn generate_pieces(
         // Take the engine out of its slot so the mutex is released during
         // the synthesize() call, letting a new request take it right after
         // a cancel.
-        let Some(mut kokoro_engine) = take_engine_while(engine, alive) else {
+        let Some(mut speech_engine) = take_engine_while(engine, alive) else {
             return;
         };
         let synth_start = Instant::now();
-        let result = kokoro_engine.synthesize(&text, voice, speed);
-        return_engine_to_slot(engine, kokoro_engine);
+        let result = speech_engine.synthesize(&text, voice, language, speed);
+        return_engine_to_slot(engine, speech_engine);
 
         let mut guard = timeline.lock();
         match result {
@@ -1016,11 +996,185 @@ fn now_ms() -> u64 {
 
 pub type TtsEngine = Box<dyn SpeechEngine>;
 
-fn engine_is_loaded(engine: &Arc<Mutex<Option<TtsEngine>>>) -> bool {
+/// Where a loaded engine waits between sentences. Synthesis takes it out, so
+/// the mutex isn't held while a sentence is synthesized.
+type EngineSlot = Arc<Mutex<Option<TtsEngine>>>;
+
+/// The language of the sentence that warms an engine up after it loads.
+const WARMUP_LANGUAGE: &str = "en";
+
+/// The engine that reads a request. Every request goes to Kokoro until each
+/// saved language says which engine reads it.
+fn request_engine() -> EngineType {
+    EngineType::Kokoro
+}
+
+/// The model `engine_type` loads: the selected model when it is one of that
+/// engine's, or else the first model the catalog lists for the engine.
+fn model_for_engine(
+    model_manager: &ModelManager,
+    app_handle: &AppHandle,
+    engine_type: &EngineType,
+) -> Option<ModelInfo> {
+    model_manager
+        .get_model_info(&selected_model_id(app_handle))
+        .filter(|info| &info.engine_type == engine_type)
+        .or_else(|| {
+            model_manager
+                .get_available_models()
+                .into_iter()
+                .find(|info| &info.engine_type == engine_type)
+        })
+}
+
+/// One engine per `EngineType`. Each is loaded when it is first asked for
+/// and stays loaded next to the others until they are all unloaded.
+struct Engines {
+    slots: Vec<(EngineType, EngineSlot)>,
+    state: Mutex<EnginesState>,
+    /// Signalled when an engine has finished loading or failed to.
+    loading_changed: Condvar,
+}
+
+#[derive(Default)]
+struct EnginesState {
+    loading: Vec<EngineType>,
+    /// The id of the model each loaded engine came from.
+    loaded_models: Vec<(EngineType, String)>,
+    /// The voices of the model each engine loaded last, kept after it unloads.
+    known_voices: Vec<(EngineType, Vec<String>)>,
+}
+
+impl Engines {
+    fn new() -> Self {
+        Self {
+            slots: model_families::FAMILIES
+                .iter()
+                .map(|family| (family.engine_type(), Arc::new(Mutex::new(None))))
+                .collect(),
+            state: Mutex::new(EnginesState::default()),
+            loading_changed: Condvar::new(),
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, EnginesState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn slot(&self, engine_type: &EngineType) -> EngineSlot {
+        self.slots
+            .iter()
+            .find(|(slot_type, _)| slot_type == engine_type)
+            .map(|(_, slot)| Arc::clone(slot))
+            .expect("every EngineType has a registered ModelFamily")
+    }
+
+    /// Whether the engine is loaded and in its slot, free to synthesize.
+    fn is_loaded(&self, engine_type: &EngineType) -> bool {
+        engine_is_loaded(&self.slot(engine_type))
+    }
+
+    fn any_in_slot(&self) -> bool {
+        self.slots.iter().any(|(_, slot)| engine_is_loaded(slot))
+    }
+
+    fn has_loaded_model(&self) -> bool {
+        !self.state().loaded_models.is_empty()
+    }
+
+    fn loaded_model(&self, engine_type: &EngineType) -> Option<String> {
+        self.state()
+            .loaded_models
+            .iter()
+            .find(|(loaded_type, _)| loaded_type == engine_type)
+            .map(|(_, id)| id.clone())
+    }
+
+    fn is_model_id_loaded(&self, model_id: &str) -> bool {
+        self.state()
+            .loaded_models
+            .iter()
+            .any(|(_, id)| id == model_id)
+    }
+
+    fn known_voices(&self, engine_type: &EngineType) -> Vec<String> {
+        self.state()
+            .known_voices
+            .iter()
+            .find(|(known_type, _)| known_type == engine_type)
+            .map(|(_, voices)| voices.clone())
+            .unwrap_or_default()
+    }
+
+    /// Marks the engine as loading. False, changing nothing, when it is
+    /// already loading or loaded.
+    fn begin_loading(&self, engine_type: &EngineType) -> bool {
+        let mut state = self.state();
+        // An engine that is out of its slot, synthesizing, is loaded too.
+        let has_model = state.loaded_models.iter().any(|(t, _)| t == engine_type);
+        if state.loading.contains(engine_type) || has_model || self.is_loaded(engine_type) {
+            return false;
+        }
+        state.loading.push(engine_type.clone());
+        true
+    }
+
+    /// Ends a load begun with `begin_loading`: with the engine and the id of
+    /// its model, or with `None` when it failed.
+    fn finish_loading(&self, engine_type: &EngineType, loaded: Option<(TtsEngine, String)>) {
+        let mut state = self.state();
+        state.loading.retain(|loading| loading != engine_type);
+        state.loaded_models.retain(|(t, _)| t != engine_type);
+        let slot = self.slot(engine_type);
+        let mut slot = slot.lock().unwrap_or_else(|p| p.into_inner());
+        match loaded {
+            Some((engine, model_id)) => {
+                state.known_voices.retain(|(t, _)| t != engine_type);
+                state
+                    .known_voices
+                    .push((engine_type.clone(), tidy_voices(engine.list_voices())));
+                state.loaded_models.push((engine_type.clone(), model_id));
+                *slot = Some(engine);
+            }
+            None => *slot = None,
+        }
+        drop(slot);
+        drop(state);
+        self.loading_changed.notify_all();
+    }
+
+    /// Blocks while the engine is loading.
+    fn wait_while_loading(&self, engine_type: &EngineType) {
+        let mut state = self.state();
+        while state.loading.contains(engine_type) {
+            state = self
+                .loading_changed
+                .wait(state)
+                .unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    /// Unloads every engine. False when none was loaded.
+    fn unload_all(&self) -> bool {
+        let mut state = self.state();
+        let mut was_loaded = !state.loaded_models.is_empty();
+        state.loaded_models.clear();
+        for (_, slot) in &self.slots {
+            was_loaded |= slot
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+                .is_some();
+        }
+        was_loaded
+    }
+}
+
+fn engine_is_loaded(engine: &EngineSlot) -> bool {
     engine.lock().map(|guard| guard.is_some()).unwrap_or(false)
 }
 
-fn collect_available_voices(engine: &Arc<Mutex<Option<TtsEngine>>>) -> Vec<String> {
+fn collect_available_voices(engine: &EngineSlot) -> Vec<String> {
     let mut voices = Vec::new();
 
     let guard = engine.lock().unwrap_or_else(|p| p.into_inner());
@@ -1054,7 +1208,7 @@ fn request_is_active(
 /// The caller is responsible for putting the engine back after synthesis.
 #[cfg(test)]
 fn take_engine_for_active_request(
-    engine_slot: &Arc<Mutex<Option<TtsEngine>>>,
+    engine_slot: &EngineSlot,
     generation: &Arc<AtomicU64>,
     active_request: &Arc<AtomicU64>,
     request_id: u64,
@@ -1066,10 +1220,7 @@ fn take_engine_for_active_request(
 
 /// Take the engine out of its slot, waiting while another worker has it.
 /// Returns `None` once `alive` returns false.
-fn take_engine_while(
-    engine_slot: &Arc<Mutex<Option<TtsEngine>>>,
-    alive: impl Fn() -> bool,
-) -> Option<TtsEngine> {
+fn take_engine_while(engine_slot: &EngineSlot, alive: impl Fn() -> bool) -> Option<TtsEngine> {
     loop {
         if !alive() {
             return None;
@@ -1091,7 +1242,7 @@ fn take_engine_while(
 }
 
 /// Put the engine back into its slot after synthesis.
-fn return_engine_to_slot(engine_slot: &Arc<Mutex<Option<TtsEngine>>>, engine: TtsEngine) {
+fn return_engine_to_slot(engine_slot: &EngineSlot, engine: TtsEngine) {
     match engine_slot.lock() {
         Ok(mut guard) => *guard = Some(engine),
         Err(poisoned) => *poisoned.into_inner() = Some(engine),

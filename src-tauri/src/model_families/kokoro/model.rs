@@ -1,16 +1,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use ndarray::Array2;
-use ort::environment::Environment;
 use ort::inputs;
-use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
 use ort::session::Session;
 use ort::value::TensorRef;
 
 use super::phonemizer::{phonemize, voice_lang, EspeakConfig};
 use super::voices::VoiceStore;
+use crate::model_families::onnx::cpu_session;
 
 /// Maximum number of phoneme tokens per chunk (before padding).
 pub const MAX_PHONEME_LEN: usize = 510;
@@ -47,13 +45,6 @@ pub enum KokoroError {
     VoiceParse(String),
 }
 
-// Session builder methods return their builder inside the error, for recovery.
-impl From<ort::Error<SessionBuilder>> for KokoroError {
-    fn from(err: ort::Error<SessionBuilder>) -> Self {
-        Self::Ort(err.into())
-    }
-}
-
 /// Internal Kokoro ONNX model state.
 pub struct KokoroModel {
     session: Session,
@@ -76,7 +67,7 @@ impl KokoroModel {
         let onnx_path = find_onnx_file(model_dir)?;
         log::info!("Loading Kokoro model from {}", onnx_path.display());
 
-        let session = init_session(&onnx_path)?;
+        let session = cpu_session(&onnx_path)?;
 
         // Detect input names at load time
         let tokens_input_name = detect_tokens_input(&session);
@@ -246,25 +237,6 @@ fn find_onnx_file(model_dir: &Path) -> Result<PathBuf, KokoroError> {
             format!("No .onnx file found in {}", model_dir.display()),
         ))
     })
-}
-
-/// The ONNX Runtime environment, created on first use. ONNX Runtime allows only
-/// one per process, even after it's dropped, so it lives as long as the process
-/// and every model load reuses it.
-fn ort_environment() -> Result<&'static Environment, KokoroError> {
-    static ENVIRONMENT: OnceLock<Result<Environment, String>> = OnceLock::new();
-    ENVIRONMENT
-        .get_or_init(|| ort::init().build().map_err(|e| e.to_string()))
-        .as_ref()
-        .map_err(|e| KokoroError::Ort(ort::Error::new(e.clone())))
-}
-
-/// Creates a CPU session with ONNX Runtime's full graph optimizations.
-fn init_session(onnx_path: &Path) -> Result<Session, KokoroError> {
-    Ok(Session::builder(ort_environment()?)?
-        .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_execution_providers([ort::ep::CPU::default().build()])?
-        .commit_from_file(onnx_path)?)
 }
 
 /// Detect the token input name ("input_ids" or "tokens") from session inputs.
