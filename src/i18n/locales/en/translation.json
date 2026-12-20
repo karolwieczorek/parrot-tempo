@@ -8,15 +8,12 @@
     "about": "About"
   },
   "onboarding": {
-    "subtitle": "To get started, choose a TTS model",
+    "subtitle": "To get started, download a voice model",
     "recommended": "Recommended",
     "downloadFailed": "Download failed. Please try again.",
     "modelCard": {
       "accuracy": "accuracy",
       "speed": "speed"
-    },
-    "errors": {
-      "selectModel": "Failed to select the model. Please try again."
     },
     "permissions": {
       "title": "Permissions Required",
@@ -35,21 +32,16 @@
     }
   },
   "modelSelector": {
-    "active": "Active",
-    "switching": "Switching...",
-    "noModelsAvailable": "No models available",
+    "loaded": "Loaded",
+    "loadedTitle": "In memory, ready to read",
     "downloading": "Downloading {{percentage}}%",
     "downloadingMultiple": "Downloading {{count}} models...",
     "downloadingGeneric": "Downloading...",
-    "modelReady": "Model Ready",
-    "loading": "Loading {{modelName}}...",
-    "loadingGeneric": "Loading...",
-    "modelError": "Model Error",
-    "statusTitle": "Model status: {{status}}",
-    "statusCheckFailed": "Failed to check model status",
+    "loadingModel": "Loading voice model...",
+    "statusTitle": "Voice models: {{status}}",
     "loadFailed": "Failed to load model",
-    "switchFailed": "Failed to switch model",
-    "modelUnloaded": "Model Unloaded",
+    "modelUnloaded": "No model loaded",
+    "loadsWhenNeeded": "A voice model loads when a text needs it",
     "noModelDownloadRequired": "No Model - Download Required",
     "deleteModel": "Delete {{modelName}}",
     "downloadSpeed": "{{speed}} MB/s",
@@ -225,11 +217,13 @@
     },
     "models": {
       "title": "Voice models",
-      "description": "Select a text-to-speech model or download additional models.",
+      "description": "Each voice model reads the languages it supports. Which model reads a language is chosen on the Languages page, and a model loads when a text needs it.",
+      "reads": "Reads: {{languages}}",
+      "readsNone": "Reads none of your saved languages",
       "yourModels": "Downloaded Models",
       "availableModels": "Available to Download",
       "deleteConfirm": "Are you sure you want to delete {{modelName}}? You will need to download it again to use it.",
-      "deleteActiveConfirm": "{{modelName}} is your active model. Deleting it will stop speech until you select a new model. Are you sure?",
+      "deleteReadingConfirm": "{{modelName}} reads these saved languages: {{languages}}. Without it, a language no other downloaded model reads can't be read until you download it again. Are you sure you want to delete it?",
       "deleteTitle": "Delete Model",
       "license": {
         "title": "{{modelName}} license",

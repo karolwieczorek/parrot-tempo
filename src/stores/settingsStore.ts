@@ -194,7 +194,7 @@ export const useSettingsStore = create<SettingsStore>()(
         const updater = settingUpdaters[key];
         if (updater) {
           await updater(value);
-        } else if (key !== "bindings" && key !== "selected_model") {
+        } else if (key !== "bindings") {
           console.warn(`No handler for setting: ${String(key)}`);
         }
       } catch (error) {

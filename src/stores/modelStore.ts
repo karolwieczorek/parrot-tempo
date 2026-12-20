@@ -21,7 +21,8 @@ export interface DownloadStats {
 // Using Record instead of Set/Map for Immer compatibility
 interface ModelsStore {
   models: ModelInfo[];
-  currentModel: string;
+  /** The ids of the models that are loaded, one per loaded engine. */
+  loadedModels: string[];
   downloadingModels: Record<string, true>;
   downloadProgress: Record<string, DownloadProgress>;
   downloadStats: Record<string, DownloadStats>;
@@ -30,8 +31,7 @@ interface ModelsStore {
 
   initialize: () => Promise<void>;
   loadModels: () => Promise<void>;
-  loadCurrentModel: () => Promise<void>;
-  selectModel: (modelId: string) => Promise<boolean>;
+  loadLoadedModels: () => Promise<void>;
   /**
    * `licenseAccepted` says the user accepted the model's license for this
    * download. The backend refuses a model that needs it otherwise.
@@ -47,7 +47,7 @@ interface ModelsStore {
 export const useModelStore = create<ModelsStore>()(
   subscribeWithSelector((set, get) => ({
     models: [],
-    currentModel: "",
+    loadedModels: [],
     downloadingModels: {},
     downloadProgress: {},
     downloadStats: {},
@@ -94,29 +94,14 @@ export const useModelStore = create<ModelsStore>()(
       }
     },
 
-    loadCurrentModel: async () => {
+    loadLoadedModels: async () => {
       try {
-        const result = await commands.getCurrentModel();
+        const result = await commands.getLoadedModels();
         if (result.status === "ok") {
-          set({ currentModel: result.data });
+          set({ loadedModels: result.data });
         }
       } catch (err) {
-        console.error("Failed to load current model:", err);
-      }
-    },
-
-    selectModel: async (modelId: string) => {
-      try {
-        const result = await commands.setActiveModel(modelId);
-        if (result.status === "ok") {
-          set({ currentModel: modelId });
-          return true;
-        }
-        console.error("Failed to switch to model:", result.error);
-        return false;
-      } catch (err) {
-        console.error("Failed to switch to model:", err);
-        return false;
+        console.error("Failed to load the loaded models:", err);
       }
     },
 
@@ -182,7 +167,7 @@ export const useModelStore = create<ModelsStore>()(
         const result = await commands.deleteModel(modelId);
         if (result.status === "ok") {
           await get().loadModels();
-          await get().loadCurrentModel();
+          await get().loadLoadedModels();
           return true;
         }
         console.error("Failed to delete model:", result.error);
@@ -196,10 +181,10 @@ export const useModelStore = create<ModelsStore>()(
     initialize: async () => {
       if (get().initialized) return;
 
-      const { loadModels, loadCurrentModel } = get();
+      const { loadModels, loadLoadedModels } = get();
 
       // Load initial data
-      await Promise.all([loadModels(), loadCurrentModel()]);
+      await Promise.all([loadModels(), loadLoadedModels()]);
 
       // Set up event listeners
       listen<DownloadProgress>("model-download-progress", (event) => {
@@ -272,12 +257,12 @@ export const useModelStore = create<ModelsStore>()(
 
       listen<string>("model-deleted", () => {
         get().loadModels();
-        get().loadCurrentModel();
+        get().loadLoadedModels();
       });
 
       listen("model-state-changed", () => {
         get().loadModels();
-        get().loadCurrentModel();
+        get().loadLoadedModels();
       });
 
       set({ initialized: true });

@@ -21,8 +21,6 @@ use crate::overlay::{
 use crate::settings::{get_settings, ModelUnloadTimeout};
 use crate::text_normalization::normalize_text_for_tts;
 
-/// The built-in default model.
-pub const MODEL_ID: &str = "kokoro";
 const ENGINE_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(2);
 
 #[derive(Clone, Debug, Serialize)]
@@ -261,7 +259,7 @@ impl TTSManager {
         let espeak_ng_data_path = self.espeak_ng_data_path.clone();
 
         thread::spawn(move || {
-            let model_info = model_for_engine(&model_manager, &app_handle, &engine_type);
+            let model_info = model_for_engine(&model_manager, &engine_type);
             let model_name = model_info
                 .as_ref()
                 .map(|info| info.name.clone())
@@ -370,14 +368,9 @@ impl TTSManager {
         self.last_auto_language.lock().ok()?.clone()
     }
 
-    /// The id of the model the engine of the language in use has loaded,
-    /// or of another loaded engine's model when that one isn't loaded.
-    /// `None` when no engine is loaded.
-    pub fn get_current_model(&self) -> Option<String> {
-        self.likely_engine()
-            .filter(|engine_type| self.engines.is_loaded(engine_type))
-            .and_then(|engine_type| self.engines.loaded_model(&engine_type))
-            .or_else(|| self.engines.any_loaded_model())
+    /// The ids of the models that are loaded, one per loaded engine.
+    pub fn loaded_models(&self) -> Vec<String> {
+        self.engines.loaded_models()
     }
 
     /// Unload every engine from memory and emit a model-state-changed event.
@@ -1065,22 +1058,24 @@ fn installed_engines(model_manager: &ModelManager, engines: &Engines) -> Install
     )
 }
 
-/// The model `engine_type` loads: the selected model when it is one of that
-/// engine's, or else the first model the catalog lists for the engine.
-fn model_for_engine(
-    model_manager: &ModelManager,
-    app_handle: &AppHandle,
-    engine_type: &EngineType,
-) -> Option<ModelInfo> {
-    model_manager
-        .get_model_info(&selected_model_id(app_handle))
+/// The model `engine_type` loads: the engine's downloaded model, or one of
+/// its models from the catalog when none is downloaded, so the error can
+/// name it. Of several, the recommended one, then the first by id.
+fn model_for_engine(model_manager: &ModelManager, engine_type: &EngineType) -> Option<ModelInfo> {
+    pick_model(model_manager.get_available_models(), engine_type)
+}
+
+fn pick_model(models: Vec<ModelInfo>, engine_type: &EngineType) -> Option<ModelInfo> {
+    let mut models: Vec<ModelInfo> = models
+        .into_iter()
         .filter(|info| &info.engine_type == engine_type)
-        .or_else(|| {
-            model_manager
-                .get_available_models()
-                .into_iter()
-                .find(|info| &info.engine_type == engine_type)
-        })
+        .collect();
+    models.sort_by(|a, b| {
+        (b.is_downloaded, b.is_recommended)
+            .cmp(&(a.is_downloaded, a.is_recommended))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    models.into_iter().next()
 }
 
 /// One engine per `EngineType`. Each is loaded when it is first asked for
@@ -1138,16 +1133,13 @@ impl Engines {
         !self.state().loaded_models.is_empty()
     }
 
-    fn loaded_model(&self, engine_type: &EngineType) -> Option<String> {
-        self.state()
+    fn loaded_models(&self) -> Vec<String> {
+        let state = self.state();
+        state
             .loaded_models
             .iter()
-            .find(|(loaded_type, _)| loaded_type == engine_type)
             .map(|(_, id)| id.clone())
-    }
-
-    fn any_loaded_model(&self) -> Option<String> {
-        self.state().loaded_models.first().map(|(_, id)| id.clone())
+            .collect()
     }
 
     fn is_model_id_loaded(&self, model_id: &str) -> bool {
@@ -1345,16 +1337,6 @@ fn clear_sink_if_owned_by_request(current_sink: &Arc<Mutex<Option<ActiveSink>>>,
         if let Some(active_sink) = sink_guard.take() {
             active_sink.sink.stop();
         }
-    }
-}
-
-/// The selected model id, falling back to the built-in Kokoro model.
-pub fn selected_model_id(app_handle: &AppHandle) -> String {
-    let selected = get_settings(app_handle).selected_model;
-    if selected.is_empty() {
-        MODEL_ID.to_string()
-    } else {
-        selected
     }
 }
 

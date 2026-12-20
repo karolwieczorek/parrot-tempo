@@ -194,8 +194,6 @@ pub struct AppSettings {
     pub start_hidden: bool,
     #[serde(default = "default_autostart_enabled")]
     pub autostart_enabled: bool,
-    #[serde(default = "default_model")]
-    pub selected_model: String,
     #[serde(default)]
     pub selected_output_device: Option<String>,
     /// On: each text is read in the saved language it is written in, or in
@@ -227,10 +225,6 @@ pub struct AppSettings {
     pub history_enabled: bool,
     #[serde(default = "default_tts_speed")]
     pub tts_speed: f32,
-}
-
-fn default_model() -> String {
-    "".to_string()
 }
 
 fn default_start_hidden() -> bool {
@@ -361,7 +355,6 @@ pub fn get_default_settings() -> AppSettings {
         bindings,
         start_hidden: default_start_hidden(),
         autostart_enabled: default_autostart_enabled(),
-        selected_model: "".to_string(),
         selected_output_device: None,
         auto_detect_language: default_auto_detect_language(),
         languages: vec![SavedLanguage::system()],
@@ -680,7 +673,6 @@ mod tests {
         });
         let parsed: AppSettings = serde_json::from_value(minimal).unwrap();
         assert_eq!(parsed.model_unload_timeout, ModelUnloadTimeout::Never);
-        assert_eq!(parsed.selected_model, defaults.selected_model);
         assert_eq!(parsed.tts_speed, defaults.tts_speed);
         assert_eq!(parsed.history_limit, defaults.history_limit);
     }
@@ -691,6 +683,25 @@ mod tests {
         stored["tts_shorten_first_chunk"] = serde_json::json!(false);
         let (_, repaired) = parse_settings(&stored);
         assert!(!repaired);
+    }
+
+    /// There is no active model any more: each saved language says which
+    /// engine reads it. A file that names one, whatever it names, loads as it
+    /// is, and the value stays in the file for older versions.
+    #[test]
+    fn the_active_model_of_an_old_file_is_ignored() {
+        for selected in ["kokoro", "supertonic-3", "a-model-that-is-gone", ""] {
+            let mut stored = stored_defaults();
+            stored["selected_model"] = serde_json::json!(selected);
+            let (settings, changed) = parse_settings(&stored);
+            assert!(!changed, "{selected}");
+            assert_eq!(settings.languages, get_default_settings().languages);
+            let saved = merge_into_stored(Some(stored), &settings);
+            assert_eq!(saved["selected_model"], selected);
+        }
+        assert!(to_object(&get_default_settings())
+            .get("selected_model")
+            .is_none());
     }
 
     /// The tray icon, selection watching and update checks are no longer

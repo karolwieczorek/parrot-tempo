@@ -15,7 +15,6 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
   const {
     models,
     downloadModel,
-    selectModel,
     downloadingModels,
     downloadProgress,
     downloadStats,
@@ -24,7 +23,8 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
 
   const isDownloading = selectedModelId !== null;
 
-  // Watch for the selected model to finish downloading
+  // Once the model has downloaded there is nothing to select: the saved
+  // languages say which engine reads them, and it loads when a text needs it.
   useEffect(() => {
     if (!selectedModelId) return;
 
@@ -32,24 +32,9 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
     const stillDownloading = selectedModelId in downloadingModels;
 
     if (model?.is_downloaded && !stillDownloading) {
-      // Model is ready — select it and transition
-      selectModel(selectedModelId).then((success) => {
-        if (success) {
-          onModelSelected();
-        } else {
-          toast.error(t("onboarding.errors.selectModel"));
-          setSelectedModelId(null);
-        }
-      });
+      onModelSelected();
     }
-  }, [
-    selectedModelId,
-    models,
-    downloadingModels,
-    selectModel,
-    onModelSelected,
-    t,
-  ]);
+  }, [selectedModelId, models, downloadingModels, onModelSelected]);
 
   const handleDownloadModel = async (modelId: string) => {
     setSelectedModelId(modelId);
@@ -100,7 +85,6 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
                 variant="featured"
                 status={getModelStatus(model.id)}
                 disabled={isDownloading}
-                onSelect={handleDownloadModel}
                 onDownload={handleDownloadModel}
                 downloadProgress={getModelDownloadProgress(model.id)}
                 downloadSpeed={getModelDownloadSpeed(model.id)}
@@ -116,7 +100,6 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
                 model={model}
                 status={getModelStatus(model.id)}
                 disabled={isDownloading}
-                onSelect={handleDownloadModel}
                 onDownload={handleDownloadModel}
                 downloadProgress={getModelDownloadProgress(model.id)}
                 downloadSpeed={getModelDownloadSpeed(model.id)}

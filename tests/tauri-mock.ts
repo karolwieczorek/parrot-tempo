@@ -29,7 +29,6 @@ export const defaultSettings = {
   log_level: "debug",
   model_unload_timeout: "never",
   overlay_position: "none",
-  selected_model: "kokoro",
   selected_output_device: null,
   start_hidden: false,
   tts_speed: 1.0,
