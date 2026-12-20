@@ -10,10 +10,20 @@ import { DirectorySetting } from "../DirectorySetting";
 
 const SOURCE_REPO = "github.com/karolwieczorek/parrot-tempo";
 
-// The projects Parrot Tempo is built on, nearest first.
+// The projects Parrot Tempo is built on, nearest first, then the voice models
+// it can download.
 const ACKNOWLEDGMENTS = [
-  { id: "parrot", url: "https://github.com/rishiskhare/parrot" },
-  { id: "handy", url: "https://github.com/cjpais/Handy" },
+  {
+    id: "parrot",
+    url: "https://github.com/rishiskhare/parrot",
+    button: "button",
+  },
+  { id: "handy", url: "https://github.com/cjpais/Handy", button: "button" },
+  {
+    id: "supertonic",
+    url: "https://huggingface.co/supertone-oss-archive/supertonic-3",
+    button: "buttonHuggingFace",
+  },
 ] as const;
 
 export const AboutSettings: React.FC = () => {
@@ -73,14 +83,14 @@ export const AboutSettings: React.FC = () => {
       </SettingsGroup>
 
       <SettingsGroup title={t("settings.about.acknowledgments.title")}>
-        {ACKNOWLEDGMENTS.map(({ id, url }) => (
+        {ACKNOWLEDGMENTS.map(({ id, url, button }) => (
           <SettingContainer
             key={id}
             title={t(`settings.about.acknowledgments.${id}.title`)}
             subtitle={t(`settings.about.acknowledgments.${id}.description`)}
           >
             <Button variant="secondary" size="md" onClick={() => openUrl(url)}>
-              {t("settings.about.acknowledgments.button")}
+              {t(`settings.about.acknowledgments.${button}`)}
             </Button>
           </SettingContainer>
         ))}

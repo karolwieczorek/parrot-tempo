@@ -17,11 +17,23 @@ pub async fn get_available_models(
 pub async fn download_model(
     model_manager: State<'_, Arc<ModelManager>>,
     model_id: String,
+    license_accepted: bool,
 ) -> Result<(), String> {
     model_manager
-        .download_model(&model_id)
+        .download_model(&model_id, license_accepted)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// The text of the license the model's weights come under, or `None` for a
+/// model that needs no license acceptance.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_model_license(
+    model_manager: State<'_, Arc<ModelManager>>,
+    model_id: String,
+) -> Result<Option<String>, String> {
+    Ok(model_manager.license_text(&model_id).map(str::to_string))
 }
 
 #[tauri::command]

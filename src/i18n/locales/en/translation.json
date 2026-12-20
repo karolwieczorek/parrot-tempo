@@ -195,7 +195,16 @@
       "availableModels": "Available to Download",
       "deleteConfirm": "Are you sure you want to delete {{modelName}}? You will need to download it again to use it.",
       "deleteActiveConfirm": "{{modelName}} is your active model. Deleting it will stop speech until you select a new model. Are you sure?",
-      "deleteTitle": "Delete Model"
+      "deleteTitle": "Delete Model",
+      "license": {
+        "title": "{{modelName}} license",
+        "intro": "{{modelName}} comes under the license below, which also limits what it may be used for (Attachment A). Downloading it means you accept this license.",
+        "loading": "Loading the license...",
+        "accept": "Accept & Download",
+        "cancel": "Cancel",
+        "close": "Close",
+        "view": "View license"
+      }
     },
     "sound": {
       "title": "Sound",
@@ -268,6 +277,7 @@
       "acknowledgments": {
         "title": "Acknowledgments",
         "button": "View on GitHub",
+        "buttonHuggingFace": "View on Hugging Face",
         "parrot": {
           "title": "Parrot",
           "description": "Parrot Tempo is a fork of Parrot by Rishi Khare."
@@ -275,6 +285,10 @@
         "handy": {
           "title": "Handy",
           "description": "Parrot is a fork of Handy by CJ Pais."
+        },
+        "supertonic": {
+          "title": "Supertonic 3",
+          "description": "Optional voice model by Supertone, under the BigScience OpenRAIL-M license."
         }
       }
     }

@@ -32,7 +32,14 @@ interface ModelsStore {
   loadModels: () => Promise<void>;
   loadCurrentModel: () => Promise<void>;
   selectModel: (modelId: string) => Promise<boolean>;
-  downloadModel: (modelId: string) => Promise<boolean>;
+  /**
+   * `licenseAccepted` says the user accepted the model's license for this
+   * download. The backend refuses a model that needs it otherwise.
+   */
+  downloadModel: (
+    modelId: string,
+    licenseAccepted?: boolean,
+  ) => Promise<boolean>;
   cancelDownload: (modelId: string) => Promise<boolean>;
   deleteModel: (modelId: string) => Promise<boolean>;
 }
@@ -113,7 +120,7 @@ export const useModelStore = create<ModelsStore>()(
       }
     },
 
-    downloadModel: async (modelId: string) => {
+    downloadModel: async (modelId: string, licenseAccepted = false) => {
       set(
         produce((state) => {
           state.downloadingModels[modelId] = true;
@@ -132,7 +139,7 @@ export const useModelStore = create<ModelsStore>()(
           }),
         );
       try {
-        const result = await commands.downloadModel(modelId);
+        const result = await commands.downloadModel(modelId, licenseAccepted);
         if (result.status === "ok") {
           return true;
         }

@@ -61,6 +61,12 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
     }
   };
 
+  // A model that needs license acceptance is installed from the Models page,
+  // where its license is shown. Onboarding never offers it.
+  const offeredModels = models.filter(
+    (model) => !model.is_downloaded && !model.requires_license_acceptance,
+  );
+
   const getModelStatus = (modelId: string): ModelCardStatus => {
     if (modelId in downloadingModels) return "downloading";
     return "downloadable";
@@ -85,8 +91,8 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
 
       <div className="max-w-[600px] w-full mx-auto text-center flex-1 flex flex-col min-h-0">
         <div className="flex flex-col gap-4 pb-6">
-          {models
-            .filter((model) => !model.is_downloaded && model.is_recommended)
+          {offeredModels
+            .filter((model) => model.is_recommended)
             .map((model) => (
               <ModelCard
                 key={model.id}
@@ -101,8 +107,8 @@ const Onboarding: React.FC<OnboardingProps> = ({ onModelSelected }) => {
               />
             ))}
 
-          {models
-            .filter((model) => !model.is_downloaded && !model.is_recommended)
+          {offeredModels
+            .filter((model) => !model.is_recommended)
             .sort((a, b) => a.size_mb - b.size_mb)
             .map((model) => (
               <ModelCard

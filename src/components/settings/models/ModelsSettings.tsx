@@ -4,11 +4,23 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import type { ModelCardStatus } from "@/components/onboarding";
 import { ModelCard } from "@/components/onboarding";
 import { useModelStore } from "@/stores/modelStore";
-import type { ModelInfo } from "@/bindings";
+import { commands, type ModelInfo } from "@/bindings";
+import { LicenseDialog } from "./LicenseDialog";
+
+/** The license dialog: asking before a download, or only showing the text. */
+interface LicensePrompt {
+  modelId: string;
+  mode: "accept" | "view";
+  /** null while the text loads. */
+  text: string | null;
+}
 
 export const ModelsSettings: React.FC = () => {
   const { t } = useTranslation();
   const [switchingModelId, setSwitchingModelId] = useState<string | null>(null);
+  const [licensePrompt, setLicensePrompt] = useState<LicensePrompt | null>(
+    null,
+  );
   const {
     models,
     currentModel,
@@ -72,6 +84,45 @@ export const ModelsSettings: React.FC = () => {
     }
   };
 
+  const openLicense = async (modelId: string, mode: LicensePrompt["mode"]) => {
+    setLicensePrompt({ modelId, mode, text: null });
+    try {
+      const result = await commands.getModelLicense(modelId);
+      if (result.status === "ok" && result.data !== null) {
+        const text = result.data;
+        setLicensePrompt((current) =>
+          current?.modelId === modelId ? { ...current, text } : current,
+        );
+        return;
+      }
+      console.error(`No license text for ${modelId}`);
+    } catch (err) {
+      console.error(`Failed to load the license of ${modelId}:`, err);
+    }
+    // Without the text there is nothing to accept or to show.
+    setLicensePrompt((current) =>
+      current?.modelId === modelId ? null : current,
+    );
+  };
+
+  // A first download of a model with a license goes through the license
+  // dialog. Once its LICENSE is on disk, a resume or repair downloads directly.
+  const handleModelDownload = (modelId: string) => {
+    const model = models.find((m) => m.id === modelId);
+    if (model?.requires_license_acceptance && !model.license_installed) {
+      void openLicense(modelId, "accept");
+      return;
+    }
+    void downloadModel(modelId);
+  };
+
+  const handleLicenseAccept = () => {
+    if (!licensePrompt || licensePrompt.text === null) return;
+    const { modelId } = licensePrompt;
+    setLicensePrompt(null);
+    void downloadModel(modelId, true);
+  };
+
   const handleModelCancel = async (modelId: string) => {
     try {
       await cancelDownload(modelId);
@@ -122,7 +173,8 @@ export const ModelsSettings: React.FC = () => {
       model={model}
       status={getModelStatus(model.id)}
       onSelect={handleModelSelect}
-      onDownload={downloadModel}
+      onDownload={handleModelDownload}
+      onViewLicense={(modelId) => void openLicense(modelId, "view")}
       onDelete={handleModelDelete}
       onCancel={handleModelCancel}
       downloadProgress={downloadProgress[model.id]?.percentage}
@@ -160,6 +212,17 @@ export const ModelsSettings: React.FC = () => {
           </div>
         )}
       </div>
+      <LicenseDialog
+        open={licensePrompt !== null}
+        modelName={
+          models.find((m) => m.id === licensePrompt?.modelId)?.name ?? ""
+        }
+        text={licensePrompt?.text ?? null}
+        onAccept={
+          licensePrompt?.mode === "accept" ? handleLicenseAccept : undefined
+        }
+        onClose={() => setLicensePrompt(null)}
+      />
     </div>
   );
 };
