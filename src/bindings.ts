@@ -471,7 +471,7 @@ chosen_language?: string | null; overlay_position?: OverlayPosition; log_level?:
  */
 history_enabled?: boolean; tts_speed?: number }
 export type AudioDevice = { index: string; name: string; is_default: boolean }
-export type EngineType = "Kokoro"
+export type EngineType = "Kokoro" | "Supertonic"
 export type HistoryEntry = { id: number; file_name: string; timestamp: number; saved: boolean; text: string }
 export type HistoryRetentionPeriod = "never" | "preserve_limit" | "days3" | "weeks2" | "months3"
 export type LanguageOption = { code: string; name: string }

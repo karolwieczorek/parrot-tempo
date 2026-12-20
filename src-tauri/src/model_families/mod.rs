@@ -5,7 +5,10 @@
 //! in [`FAMILIES`], and add its catalog entry to the model manager. Download,
 //! playback, history and the Models UI work unchanged.
 
+pub mod audio;
 pub mod kokoro;
+pub mod onnx;
+pub mod supertonic;
 
 use std::path::{Path, PathBuf};
 
@@ -26,10 +29,13 @@ pub trait SpeechEngine: Send {
         self.list_voices().into_iter().next().unwrap_or_default()
     }
 
+    /// Synthesizes `text` in `language`, a code such as "pl" or "en-US".
+    /// An engine whose voices each speak one language goes by the voice.
     fn synthesize(
         &mut self,
         text: &str,
         voice: &str,
+        language: &str,
         speed: f32,
     ) -> Result<SynthesisResult, String>;
 }
@@ -47,7 +53,7 @@ pub trait ModelFamily: Sync {
 }
 
 /// Registered families.
-pub static FAMILIES: &[&dyn ModelFamily] = &[&kokoro::Kokoro];
+pub static FAMILIES: &[&dyn ModelFamily] = &[&kokoro::Kokoro, &supertonic::Supertonic];
 
 pub fn family_for(engine_type: &EngineType) -> &'static dyn ModelFamily {
     *FAMILIES
@@ -62,9 +68,8 @@ mod tests {
 
     #[test]
     fn every_engine_type_has_a_family() {
-        assert_eq!(
-            family_for(&EngineType::Kokoro).engine_type(),
-            EngineType::Kokoro
-        );
+        for engine_type in [EngineType::Kokoro, EngineType::Supertonic] {
+            assert_eq!(family_for(&engine_type).engine_type(), engine_type);
+        }
     }
 }

@@ -17,6 +17,7 @@ use tauri::{AppHandle, Emitter, Manager};
 #[derive(Debug, Clone, Serialize, Type, PartialEq, Eq)]
 pub enum EngineType {
     Kokoro,
+    Supertonic,
 }
 
 /// A single file that must be downloaded as part of a multi-file model.
