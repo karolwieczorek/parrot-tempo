@@ -447,6 +447,18 @@ async setLanguageVoice(code: string, voice: string) : Promise<Result<LanguagesVi
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Chooses the engine that reads a saved language, among the installed
+ * ones that read it. Its voice starts over at the engine's default.
+ */
+async setLanguageEngine(code: string, engine: EngineType) : Promise<Result<LanguagesView, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_language_engine", { code, engine }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -501,9 +513,14 @@ in_use: string;
  */
 system_locale: string; saved: SavedLanguageView[]; 
 /**
- * The languages that can still be added, in the order they are offered.
+ * The languages that can still be added, in the order they are offered:
+ * the ones an installed engine reads.
  */
-addable: LanguageOption[] }
+addable: LanguageOption[]; 
+/**
+ * The engines that are installed.
+ */
+installed: EngineType[] }
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
 /**
  * A single file that must be downloaded as part of a multi-file model.
@@ -552,7 +569,7 @@ components: ModelComponent[] }
 export type ModelUnloadTimeout = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1" | "sec_5"
 export type OverlayPosition = "none" | "bottom"
 /**
- * A language the user saved, with the voice that reads it.
+ * A language the user saved, with the engine and the voice that read it.
  */
 export type SavedLanguage = { 
 /**
@@ -560,7 +577,13 @@ export type SavedLanguage = {
  */
 code: string; 
 /**
- * The voice that reads it. `None`: the language's default voice.
+ * The engine that reads it. `None`: the first installed engine that
+ * reads the language.
+ */
+engine?: EngineType | null; 
+/**
+ * The voice that reads it. `None`: the engine's default voice for the
+ * language.
  */
 voice?: string | null }
 export type SavedLanguageView = { 
@@ -573,16 +596,29 @@ code: string; name: string;
  */
 tag: string; 
 /**
- * Only on "Use System Language", when Kokoro has no voice for the
+ * Only on "Use System Language", when no installed engine reads the
  * system's language: the name of the language that reads instead.
  */
 fallback: string | null; 
+/**
+ * The engine that reads it.
+ */
+engine: EngineType; 
+/**
+ * The installed engines that read it, to choose from.
+ */
+engines: EngineType[]; 
+/**
+ * False when no installed engine reads it: `engine` is the one that
+ * would, and texts in this language can't be read until it is installed.
+ */
+engine_installed: boolean; 
 /**
  * The voice that reads it.
  */
 voice: string; 
 /**
- * The voices of its language, to choose from.
+ * The engine's voices for it, to choose from.
  */
 voices: string[] }
 export type ShortcutBinding = { id: string; name: string; description: string; 

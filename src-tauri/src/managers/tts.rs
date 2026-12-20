@@ -1,4 +1,4 @@
-use crate::languages::{self, SavedLanguage, SystemLanguage};
+use crate::languages::{self, Installed, SystemLanguage};
 use crate::model_families::{self, LoadContext, SpeechEngine};
 use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -215,10 +215,35 @@ impl TTSManager {
         true
     }
 
-    /// Kick off loading the engine the next request reads with, in the
-    /// background. No-op if it is already loading or loaded.
+    /// Kick off loading the engine the next request most likely reads with,
+    /// in the background. No-op if it is already loading or loaded, or when
+    /// that engine isn't installed. `speak` loads the engine its text needs
+    /// when that turns out to be another.
     pub fn initiate_model_load(&self) {
-        self.initiate_engine_load(request_engine());
+        if let Some(engine_type) = self.likely_engine() {
+            self.initiate_engine_load(engine_type);
+        }
+    }
+
+    /// The engines that are installed, each with the voices to choose from.
+    pub fn installed_engines(&self) -> Installed {
+        installed_engines(&self.model_manager, &self.engines)
+    }
+
+    /// The engine of the saved language in use: the one that reads
+    /// everything while auto-detect is off, else the one the last text was
+    /// read in, or the first. `None` when that engine isn't installed.
+    fn likely_engine(&self) -> Option<EngineType> {
+        let settings = get_settings(&self.app_handle);
+        let in_use = if settings.auto_detect_language {
+            self.last_auto_language()
+        } else {
+            settings.chosen_language.clone()
+        };
+        let saved = &settings.languages;
+        let entry = saved.get(languages::position(saved, in_use.as_deref()))?;
+        let reading = entry.reading(&SystemLanguage::current(), &self.installed_engines());
+        reading.installed.then_some(reading.engine)
     }
 
     /// Kick off loading one engine in the background. No-op if it is already
@@ -325,12 +350,6 @@ impl TTSManager {
         self.engines.is_model_id_loaded(model_id)
     }
 
-    /// The voices of the model that `engine_type` loaded last, sorted, kept
-    /// after it unloads. Empty until that engine has loaded a model.
-    pub fn known_voices(&self, engine_type: &EngineType) -> Vec<String> {
-        self.engines.known_voices(engine_type)
-    }
-
     /// The text read last, even if its reading was stopped.
     pub fn last_text(&self) -> Option<String> {
         self.last_text.lock().ok()?.clone()
@@ -351,15 +370,14 @@ impl TTSManager {
         self.last_auto_language.lock().ok()?.clone()
     }
 
-    /// The id of the model the engine that reads requests has loaded,
-    /// `None` when it isn't loaded.
+    /// The id of the model the engine of the language in use has loaded,
+    /// or of another loaded engine's model when that one isn't loaded.
+    /// `None` when no engine is loaded.
     pub fn get_current_model(&self) -> Option<String> {
-        let engine_type = request_engine();
-        if self.engines.is_loaded(&engine_type) {
-            self.engines.loaded_model(&engine_type)
-        } else {
-            None
-        }
+        self.likely_engine()
+            .filter(|engine_type| self.engines.is_loaded(engine_type))
+            .and_then(|engine_type| self.engines.loaded_model(&engine_type))
+            .or_else(|| self.engines.any_loaded_model())
     }
 
     /// Unload every engine from memory and emit a model-state-changed event.
@@ -410,15 +428,58 @@ impl TTSManager {
         self.last_activity.store(now_ms(), Ordering::Relaxed);
         self.remember_text(&text);
 
-        let engine_type = request_engine();
+        // The saved language that reads this text, then the engine and
+        // the voice that read that language.
+        let tts_settings = get_settings(&self.app_handle);
+        let system = SystemLanguage::current();
+        let picking_started = Instant::now();
+        let route = languages::route(
+            &tts_settings.languages,
+            tts_settings.auto_detect_language,
+            tts_settings.chosen_language.as_deref(),
+            &text,
+            &system,
+            &self.installed_engines(),
+        );
+        let Some((pick, reading)) = route else {
+            // Settings always keep a language; nothing to read with.
+            self.stop_if_request_active(request_id);
+            return;
+        };
+        let entry = tts_settings.languages[pick.index].clone();
+        debug!(
+            "Reading in {} with {} ({}, picked in {}us)",
+            reading.language.name,
+            languages::engine_name(&reading.engine),
+            match (tts_settings.auto_detect_language, pick.detected) {
+                (false, _) => "auto-detect is off",
+                (true, true) => "detected",
+                (true, false) => "not detected, so the first saved language",
+            },
+            picking_started.elapsed().as_micros()
+        );
+        if tts_settings.auto_detect_language {
+            // The tray menu says what auto-detect last read in.
+            *self
+                .last_auto_language
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = Some(entry.code.clone());
+            crate::tray_menu::refresh(&self.app_handle);
+        }
+
+        // Each engine loads when a text first needs it.
+        let engine_type = reading.engine.clone();
+        if reading.installed {
+            self.initiate_engine_load(engine_type.clone());
+        }
         let engines = Arc::clone(&self.engines);
         let engine = self.engines.slot(&engine_type);
+        let model_manager = Arc::clone(&self.model_manager);
         let generation = Arc::clone(&self.generation);
         let active_request = Arc::clone(&self.active_request);
         let lifecycle_state = Arc::clone(&self.lifecycle_state);
         let current_sink = Arc::clone(&self.current_sink);
         let current_playback = Arc::clone(&self.current_playback);
-        let last_auto_language = Arc::clone(&self.last_auto_language);
         let app_handle = self.app_handle.clone();
 
         thread::spawn(move || {
@@ -439,6 +500,12 @@ impl TTSManager {
                 }
             };
 
+            if !reading.installed {
+                // The language's engine was deleted, or never downloaded.
+                fail(&reading.not_installed_message());
+                return;
+            }
+
             engines.wait_while_loading(&engine_type);
 
             if !request_is_active(&generation, &active_request, request_id) {
@@ -458,7 +525,6 @@ impl TTSManager {
                 return;
             }
 
-            let tts_settings = get_settings(&app_handle);
             let tts_speed = tts_settings.tts_speed;
             let normalized_text = normalize_text_for_tts(&text);
 
@@ -468,39 +534,16 @@ impl TTSManager {
                 normalized_text.len()
             );
 
-            // The language that reads this text, then its voice.
-            let system = SystemLanguage::current();
-            let picking_started = Instant::now();
-            let pick = languages::pick(
-                &tts_settings.languages,
-                tts_settings.auto_detect_language,
-                tts_settings.chosen_language.as_deref(),
-                &text,
-                &system,
-            );
-            let entry = tts_settings
-                .languages
-                .get(pick.index)
-                .cloned()
-                .unwrap_or_else(SavedLanguage::system);
-            let language = entry.language(&system);
-            let selected_voice = entry.voice(&system, &collect_available_voices(&engine));
-            debug!(
-                "Reading in {} ({}, picked in {}us)",
-                language.name,
-                match (tts_settings.auto_detect_language, pick.detected) {
-                    (false, _) => "auto-detect is off",
-                    (true, true) => "detected",
-                    (true, false) => "not detected, so the first saved language",
-                },
-                picking_started.elapsed().as_micros()
-            );
-            if tts_settings.auto_detect_language {
-                // The tray menu says what auto-detect last read in.
-                *last_auto_language.lock().unwrap_or_else(|p| p.into_inner()) =
-                    Some(entry.code.clone());
-                crate::tray_menu::refresh(&app_handle);
-            }
+            // The model has said which voices it has by now, so the voice is
+            // chosen again among them.
+            let loaded = entry.reading(&system, &installed_engines(&model_manager, &engines));
+            let reading = if loaded.installed && loaded.engine == engine_type {
+                loaded
+            } else {
+                reading
+            };
+            let language = reading.language;
+            let selected_voice = reading.voice.clone();
 
             let chunks = split_for_playback(&normalized_text, language.sentences);
             if chunks.is_empty() {
@@ -555,7 +598,9 @@ impl TTSManager {
                 let engine = Arc::clone(&engine);
                 let generation = Arc::clone(&generation);
                 let voice = selected_voice.clone();
-                let language_code = language.code;
+                // One request stays on one engine: the timeline plays at
+                // the sample rate of its first piece.
+                let language_code = reading.engine_language;
                 thread::spawn(move || {
                     generate_pieces(
                         &timeline,
@@ -1003,10 +1048,21 @@ type EngineSlot = Arc<Mutex<Option<TtsEngine>>>;
 /// The language of the sentence that warms an engine up after it loads.
 const WARMUP_LANGUAGE: &str = "en";
 
-/// The engine that reads a request. Every request goes to Kokoro until each
-/// saved language says which engine reads it.
-fn request_engine() -> EngineType {
-    EngineType::Kokoro
+/// The engines with a downloaded model, each with the voices its model
+/// said it has when it last loaded (its standard voices until then).
+fn installed_engines(model_manager: &ModelManager, engines: &Engines) -> Installed {
+    let models = model_manager.get_available_models();
+    let is_installed = |engine_type: &&EngineType| {
+        models
+            .iter()
+            .any(|model| model.is_downloaded && &model.engine_type == *engine_type)
+    };
+    Installed::new(
+        languages::ENGINES
+            .iter()
+            .filter(is_installed)
+            .map(|engine_type| (engine_type.clone(), engines.known_voices(engine_type))),
+    )
 }
 
 /// The model `engine_type` loads: the selected model when it is one of that
@@ -1088,6 +1144,10 @@ impl Engines {
             .iter()
             .find(|(loaded_type, _)| loaded_type == engine_type)
             .map(|(_, id)| id.clone())
+    }
+
+    fn any_loaded_model(&self) -> Option<String> {
+        self.state().loaded_models.first().map(|(_, id)| id.clone())
     }
 
     fn is_model_id_loaded(&self, model_id: &str) -> bool {
@@ -1172,18 +1232,6 @@ impl Engines {
 
 fn engine_is_loaded(engine: &EngineSlot) -> bool {
     engine.lock().map(|guard| guard.is_some()).unwrap_or(false)
-}
-
-fn collect_available_voices(engine: &EngineSlot) -> Vec<String> {
-    let mut voices = Vec::new();
-
-    let guard = engine.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(engine) = guard.as_ref() {
-        voices.extend(engine.list_voices());
-    }
-    drop(guard);
-
-    tidy_voices(voices)
 }
 
 /// Sorts voice names and drops duplicates and blank ones.

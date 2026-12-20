@@ -14,7 +14,8 @@ use tauri::{AppHandle, Manager, Wry};
 
 use crate::actions;
 use crate::commands::languages as language_settings;
-use crate::languages::{self, Language, SavedLanguage, SystemLanguage};
+use crate::languages::{self, Installed, Language, SavedLanguage, SystemLanguage};
+use crate::managers::model::EngineType;
 use crate::managers::tts::{ReadingPhase, TTSManager};
 use crate::menu_icons::{self, MenuIcon};
 use crate::settings::{
@@ -153,13 +154,13 @@ pub struct LanguageState {
 }
 
 /// What the Language and Voice rows show for these settings. `last_auto` is
-/// the saved language auto-detect read the last text in, and `available`
-/// the voices to choose from.
+/// the saved language auto-detect read the last text in, and `installed`
+/// the installed engines with the voices to choose from.
 pub fn language_state(
     settings: &AppSettings,
     last_auto: Option<&str>,
     system: &SystemLanguage,
-    available: &[String],
+    installed: &Installed,
 ) -> LanguageState {
     let saved = &settings.languages;
     let auto_detect = settings.auto_detect_language;
@@ -174,20 +175,26 @@ pub fn language_state(
         .get(languages::position(saved, in_use))
         .cloned()
         .unwrap_or_else(SavedLanguage::system);
-    let language = entry.language(system);
-    let voice = entry.voice(system, available);
+    let reading = entry.reading(system, installed);
+    let language = reading.language;
+    let voice = reading.voice;
+    // A language whose engine isn't installed has no voices to choose from.
+    let available = installed.voices(&reading.engine);
     let detected_name = |code: &str| {
         let entry = saved.iter().find(|entry| entry.code == code)?;
-        Some(entry.language(system).detected_name.to_string())
+        Some(entry.language(system, installed).detected_name.to_string())
     };
     LanguageState {
         auto_detect,
         detected: last_auto.filter(|_| auto_detect).and_then(detected_name),
         saved: saved
             .iter()
-            .map(|entry| (entry.code.clone(), saved_language_label(entry, system)))
+            .map(|entry| {
+                let label = saved_language_label(entry, system, installed);
+                (entry.code.clone(), label)
+            })
             .collect(),
-        voices: voice_shortlist(language, &voice, available),
+        voices: voice_shortlist(language, &reading.engine, &voice, available),
         voice,
         name: language.name.to_string(),
         in_use: entry.code,
@@ -195,11 +202,15 @@ pub fn language_state(
 }
 
 /// A saved language's row in the Language submenu.
-fn saved_language_label(entry: &SavedLanguage, system: &SystemLanguage) -> String {
+fn saved_language_label(
+    entry: &SavedLanguage,
+    system: &SystemLanguage,
+    installed: &Installed,
+) -> String {
     if entry.is_system() {
         languages::SYSTEM_NAME.to_string()
     } else {
-        entry.language(system).name.to_string()
+        entry.language(system, installed).name.to_string()
     }
 }
 
@@ -408,11 +419,17 @@ fn binding_label(settings: &AppSettings, id: &str) -> Option<String> {
     shortcut_label(&binding.current_binding)
 }
 
-/// The voices to offer next to `current`, which reads `language`: up to
-/// `MAX_VOICES` of the language's voices among `available`, the ones that
-/// read best first, and always `current` itself.
-pub fn voice_shortlist(language: &Language, current: &str, available: &[String]) -> Vec<String> {
-    let mut list = language.voices(available);
+/// The voices to offer next to `current`, which reads `language` with
+/// `engine`: up to `MAX_VOICES` of the engine's voices for the language
+/// among `available`, the ones that read best first, and always `current`
+/// itself.
+pub fn voice_shortlist(
+    language: &Language,
+    engine: &EngineType,
+    current: &str,
+    available: &[String],
+) -> Vec<String> {
+    let mut list = language.voices(engine, available);
     list.truncate(MAX_VOICES);
     if !list.iter().any(|voice| voice == current) {
         list.truncate(MAX_VOICES - 1);
@@ -421,8 +438,11 @@ pub fn voice_shortlist(language: &Language, current: &str, available: &[String])
     list
 }
 
-/// "af_heart" -> "Heart".
+/// "af_heart" -> "Heart", and Supertonic's "F1" -> "Female 1".
 pub fn voice_label(voice: &str) -> String {
+    if let Some(label) = languages::numbered_voice_label(voice) {
+        return label;
+    }
     let name = voice.split_once('_').map_or(voice, |(_, name)| name);
     capitalized(name)
 }
@@ -758,7 +778,7 @@ fn current_state(app: &AppHandle) -> MenuState {
         &settings,
         last_auto.as_deref(),
         &SystemLanguage::current(),
-        &language_settings::available_voices(app),
+        &language_settings::installed_engines(app),
     );
     let scale = app
         .primary_monitor()
@@ -914,10 +934,18 @@ mod tests {
         SystemLanguage::from_locale(Some("en-US"))
     }
 
+    const KOKORO: EngineType = EngineType::Kokoro;
+    const SUPERTONIC: EngineType = EngineType::Supertonic;
+
+    /// Only Kokoro is installed, with its standard voices.
+    fn kokoro() -> Installed {
+        Installed::standard(&[KOKORO])
+    }
+
     /// What the Language and Voice rows show on a US English computer whose
-    /// model has Kokoro's standard voices.
+    /// only model has Kokoro's standard voices.
     fn language_of(settings: &AppSettings, last_auto: Option<&str>) -> LanguageState {
-        language_state(settings, last_auto, &us(), &languages::standard_voices())
+        language_state(settings, last_auto, &us(), &kokoro())
     }
 
     /// Settings with these saved languages.
@@ -1217,6 +1245,8 @@ mod tests {
         assert_eq!(voice_label("af_heart"), "Heart");
         assert_eq!(voice_label("bm_george"), "George");
         assert_eq!(voice_label("custom"), "Custom");
+        assert_eq!(voice_label("F1"), "Female 1");
+        assert_eq!(voice_label("M4"), "Male 4");
         assert_eq!(
             row(&row_views(&state(ReadingPhase::Idle)), Row::Voice)
                 .hint
@@ -1227,19 +1257,19 @@ mod tests {
 
     #[test]
     fn the_voice_list_is_short_and_in_the_language_in_use() {
-        let standard = languages::standard_voices();
-        let american = voice_shortlist(language("en-US"), "af_heart", &standard);
+        let standard = languages::standard_voices(&KOKORO);
+        let american = voice_shortlist(language("en-US"), &KOKORO, "af_heart", &standard);
         assert_eq!(american.len(), MAX_VOICES);
         assert_eq!(american[0], "af_heart");
         assert!(american.iter().all(|voice| voice.starts_with('a')));
 
-        let british = voice_shortlist(language("en-GB"), "bm_lewis", &standard);
+        let british = voice_shortlist(language("en-GB"), &KOKORO, "bm_lewis", &standard);
         assert_eq!(british.len(), 8);
         assert!(british.iter().all(|voice| voice.starts_with('b')));
 
         // A language with few voices lists the ones it has.
         assert_eq!(
-            voice_shortlist(language("es"), "ef_dora", &standard),
+            voice_shortlist(language("es"), &KOKORO, "ef_dora", &standard),
             ["ef_dora", "em_alex", "em_santa"]
         );
     }
@@ -1248,23 +1278,23 @@ mod tests {
     fn the_voice_list_only_offers_voices_the_model_has() {
         let known = strings(&["af_bella", "af_heart", "af_zoe", "am_puck", "bf_emma"]);
         assert_eq!(
-            voice_shortlist(language("en-US"), "af_heart", &known),
+            voice_shortlist(language("en-US"), &KOKORO, "af_heart", &known),
             // The ones that read best first, then the model's other voices.
             ["af_heart", "af_bella", "am_puck", "af_zoe"]
         );
         assert_eq!(
-            voice_shortlist(language("en-GB"), "bf_emma", &known),
+            voice_shortlist(language("en-GB"), &KOKORO, "bf_emma", &known),
             ["bf_emma"]
         );
     }
 
     #[test]
     fn the_voice_in_use_is_always_listed() {
-        let mut known = languages::standard_voices();
+        let mut known = languages::standard_voices(&KOKORO);
         known.extend(strings(&["af_sky", "af_nova"]));
         known.sort_unstable();
         // af_sky isn't one of the first eight American voices.
-        let list = voice_shortlist(language("en-US"), "af_sky", &known);
+        let list = voice_shortlist(language("en-US"), &KOKORO, "af_sky", &known);
         assert_eq!(list.len(), MAX_VOICES);
         assert_eq!(list.last().map(String::as_str), Some("af_sky"));
         assert_eq!(list[0], "af_heart");
@@ -1400,13 +1430,52 @@ mod tests {
         let mut settings = settings::get_default_settings();
         settings.auto_detect_language = false;
         let british = SystemLanguage::from_locale(Some("en-GB"));
-        let state = language_state(&settings, None, &british, &languages::standard_voices());
+        let state = language_state(&settings, None, &british, &kokoro());
         assert_eq!(state.name, "English (UK)");
         assert_eq!(state.voice, "bm_lewis");
         // Polish has no Kokoro voice, so English reads.
         let polish = SystemLanguage::from_locale(Some("pl-PL"));
-        let state = language_state(&settings, None, &polish, &languages::standard_voices());
+        let state = language_state(&settings, None, &polish, &kokoro());
         assert_eq!(state.name, "English (US)");
         assert_eq!(state.voice, "af_heart");
+        // With Supertonic installed Polish reads, in one of its voices.
+        let both = Installed::standard(&languages::ENGINES);
+        let state = language_state(&settings, None, &polish, &both);
+        assert_eq!(state.name, "Polish");
+        assert_eq!(state.voice, "F1");
+        assert_eq!(voice_label(&state.voice), "Female 1");
+        assert_eq!(state.voices.len(), MAX_VOICES);
+    }
+
+    #[test]
+    fn the_voice_submenu_lists_the_voices_of_the_engine_that_reads() {
+        let both = Installed::standard(&languages::ENGINES);
+        let mut settings = settings_with(&["es", "pl", "zh"]);
+        settings.auto_detect_language = false;
+        // Spanish is read by the engine saved for it.
+        settings.languages[0].engine = Some(SUPERTONIC);
+        settings.languages[0].voice = Some("M5".to_string());
+        let state = language_state(&settings, None, &us(), &both);
+        assert_eq!(state.voice, "M5");
+        // The voice in use is listed though it isn't one of the first eight.
+        assert_eq!(state.voices.len(), MAX_VOICES);
+        assert_eq!(state.voices.last().map(String::as_str), Some("M5"));
+        assert!(state.voices.iter().all(|voice| voice.len() == 2));
+
+        settings.languages[0].engine = Some(KOKORO);
+        let state = language_state(&settings, None, &us(), &both);
+        assert_eq!(state.voices, ["ef_dora", "em_alex", "em_santa"]);
+
+        // Polish while Supertonic isn't installed: its row stays, and there
+        // are no voices to choose from.
+        settings.chosen_language = Some("pl".to_string());
+        settings.languages[1].engine = Some(SUPERTONIC);
+        settings.languages[1].voice = Some("M2".to_string());
+        let state = language_state(&settings, None, &us(), &kokoro());
+        assert_eq!(state.in_use, "pl");
+        assert_eq!(state.name, "Polish");
+        assert_eq!(state.voice, "M2");
+        assert_eq!(state.voices, ["M2"]);
+        assert_eq!(state.saved.len(), 3);
     }
 }

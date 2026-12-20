@@ -288,6 +288,15 @@ fn initialize_core_logic(
         tray_menu::refresh(&app_handle_for_listener);
     });
 
+    // An engine that was installed or deleted changes which languages can
+    // be read and added.
+    for event in ["model-download-complete", "model-deleted"] {
+        let app_handle_for_listener = app_handle.clone();
+        app_handle.listen(event, move |_| {
+            commands::languages::engines_changed(&app_handle_for_listener);
+        });
+    }
+
     // Get the autostart manager and configure based on user setting
     let autostart_manager = app_handle.autolaunch();
     let settings = settings::get_settings(app_handle);
@@ -367,6 +376,7 @@ pub fn run() {
         commands::languages::remove_language,
         commands::languages::reorder_languages,
         commands::languages::set_language_voice,
+        commands::languages::set_language_engine,
     ]);
 
     #[cfg(debug_assertions)] // <- Only export on non-release builds

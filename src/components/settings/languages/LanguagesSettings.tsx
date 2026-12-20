@@ -6,6 +6,7 @@ import { GripVertical, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   commands,
+  type EngineType,
   type LanguagesView,
   type Result,
   type SavedLanguageView,
@@ -16,11 +17,23 @@ import { SettingsGroup } from "../../ui/SettingsGroup";
 import { ToggleSwitch } from "../../ui/ToggleSwitch";
 import { languageName } from "../../../lib/utils/languageName";
 
-/** "af_heart" -> "Heart". Kokoro voice ids are `<language><gender>_<name>`. */
-const voiceLabel = (voice: string): string => {
+/**
+ * "af_heart" -> "Heart": Kokoro voice ids are `<language><gender>_<name>`.
+ * Supertonic's are a gender and a number: "F1" -> "Female 1".
+ */
+const voiceLabel = (t: TFunction, voice: string): string => {
+  const numbered = /^([FM])(\d+)$/.exec(voice);
+  if (numbered) {
+    const key = numbered[1] === "F" ? "female" : "male";
+    return t(`settings.languages.voices.${key}`, { number: numbered[2] });
+  }
   const name = voice.slice(voice.indexOf("_") + 1);
   return name.charAt(0).toUpperCase() + name.slice(1);
 };
+
+/** An engine's name: "Supertonic 3". */
+const engineName = (t: TFunction, engine: EngineType): string =>
+  t(`settings.languages.engines.${engine}`, engine);
 
 /** A language's name: "system" is "Use System Language". */
 const nameOf = (t: TFunction, code: string, name: string): string =>
@@ -94,6 +107,8 @@ const useLanguages = () => {
 interface LanguageRowProps {
   row: SavedLanguageView;
   systemLocale: string;
+  /** More than one engine is installed, so each row says which reads it. */
+  showEngine: boolean;
   isDefault: boolean;
   inUse: boolean;
   canRemove: boolean;
@@ -103,14 +118,19 @@ interface LanguageRowProps {
   rowRef: (element: HTMLDivElement | null) => void;
   onGrab: (event: React.PointerEvent<HTMLButtonElement>) => void;
   onStep: (delta: -1 | 1) => void;
+  onEngine: (engine: EngineType) => void;
   onVoice: (voice: string) => void;
   onRemove: () => void;
 }
 
-/** One saved language: its handle, name and code, voice and remove button. */
+/**
+ * One saved language: its handle, name and code, the engine that reads it
+ * where there is a choice, its voice and its remove button.
+ */
 const LanguageRow: React.FC<LanguageRowProps> = ({
   row,
   systemLocale,
+  showEngine,
   isDefault,
   inUse,
   canRemove,
@@ -120,11 +140,16 @@ const LanguageRow: React.FC<LanguageRowProps> = ({
   rowRef,
   onGrab,
   onStep,
+  onEngine,
   onVoice,
   onRemove,
 }) => {
   const { t, i18n } = useTranslation();
   const name = nameOf(t, row.code, row.name);
+  const engine = engineName(t, row.engine);
+  // The engine is chosen where more than one installed engine reads the
+  // language, and named where the others are read by another.
+  const chooseEngine = row.engine_installed && row.engines.length > 1;
 
   // Under the name: the code, or why the system's language reads in another.
   let tag: string = row.tag;
@@ -137,6 +162,9 @@ const LanguageRow: React.FC<LanguageRowProps> = ({
           fallback,
         })
       : t("settings.languages.systemUnknown", { fallback });
+  }
+  if (showEngine && row.engine_installed && !chooseEngine) {
+    tag = `${tag} · ${engine}`;
   }
 
   return (
@@ -195,7 +223,35 @@ const LanguageRow: React.FC<LanguageRowProps> = ({
         >
           {tag}
         </p>
+        {!row.engine_installed && (
+          <p
+            data-testid="language-engine-missing"
+            role="status"
+            className="mt-0.5 text-[13px] leading-snug text-red-600 dark:text-red-400"
+          >
+            {t("settings.languages.engineMissing", { engine })}
+          </p>
+        )}
       </div>
+      {chooseEngine && (
+        <div data-testid="language-engine" className="shrink-0">
+          <Dropdown
+            options={row.engines.map((option) => ({
+              value: option,
+              label: engineName(t, option),
+            }))}
+            selectedValue={row.engine}
+            onSelect={(value) => {
+              const chosen = row.engines.find((option) => option === value);
+              if (chosen) onEngine(chosen);
+            }}
+            disabled={busy}
+            placeholder={engine}
+            buttonClassName="w-[8rem]"
+            ariaLabel={t("settings.languages.engineFor", { language: name })}
+          />
+        </div>
+      )}
       <span className="shrink-0 text-[13px] text-mid-gray">
         {t("settings.languages.voice")}
       </span>
@@ -203,12 +259,12 @@ const LanguageRow: React.FC<LanguageRowProps> = ({
         <Dropdown
           options={row.voices.map((voice) => ({
             value: voice,
-            label: voiceLabel(voice),
+            label: voiceLabel(t, voice),
           }))}
           selectedValue={row.voice}
           onSelect={onVoice}
-          disabled={busy}
-          placeholder={voiceLabel(row.voice)}
+          disabled={busy || !row.engine_installed}
+          placeholder={voiceLabel(t, row.voice)}
           buttonClassName="w-[8.5rem]"
           ariaLabel={t("settings.languages.voiceFor", { language: name })}
         />
@@ -372,6 +428,7 @@ export const LanguagesSettings: React.FC = () => {
               key={row.code}
               row={row}
               systemLocale={view.system_locale}
+              showEngine={view.installed.length > 1}
               isDefault={index === 0}
               inUse={!view.auto_detect && row.code === view.in_use}
               canRemove={view.saved.length > 1}
@@ -384,6 +441,10 @@ export const LanguagesSettings: React.FC = () => {
               }}
               onGrab={grab(row.code)}
               onStep={step(row.code)}
+              onEngine={(engine) => {
+                if (engine === row.engine) return;
+                void change(() => commands.setLanguageEngine(row.code, engine));
+              }}
               onVoice={(voice) => {
                 if (voice === row.voice) return;
                 void change(() => commands.setLanguageVoice(row.code, voice));
@@ -422,6 +483,8 @@ export const LanguagesSettings: React.FC = () => {
           {view.system_locale
             ? t("settings.languages.note", { locale: view.system_locale })
             : t("settings.languages.noteUnknown")}
+          {!view.installed.includes("Supertonic") &&
+            ` ${t("settings.languages.noteSupertonic")}`}
         </p>
       </div>
     </div>
