@@ -3648,6 +3648,7 @@ dependencies = [
  "tauri-specta",
  "thiserror 2.0.21",
  "unicode-normalization",
+ "webview2-com",
  "whatlang",
  "windows 0.62.2",
  "windows-registry",
