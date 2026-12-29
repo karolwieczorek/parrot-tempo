@@ -9,6 +9,7 @@
 A fork of [Parrot](https://github.com/rishiskhare/parrot).
 
 [![CI](https://github.com/karolwieczorek/parrot-tempo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/karolwieczorek/parrot-tempo/actions/workflows/ci.yml?query=branch%3Amain)
+[![Latest release](https://img.shields.io/github/v/release/karolwieczorek/parrot-tempo)](https://github.com/karolwieczorek/parrot-tempo/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
