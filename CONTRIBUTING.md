@@ -1,10 +1,10 @@
-# Contributing to Parrot
+# Contributing to Parrot Tempo
 
-Thank you for your interest in contributing to Parrot! This guide will help you get started with contributing to this open source text-to-speech application.
+Thank you for your interest in contributing to Parrot Tempo! This guide will help you get started with contributing to this open source text-to-speech application.
 
 ## 📖 Philosophy
 
-Parrot aims to be the most forkable text-to-speech app. The goal is to create both a useful tool and a foundation for others to build upon—a well-patterned, simple codebase that serves the community. We prioritize:
+Parrot Tempo is a fork of [Parrot](https://github.com/rishiskhare/parrot) for listening faster on Windows. Like Parrot, it aims to be both a useful tool and a simple, well-patterned codebase that others can build on. We prioritize:
 
 - **Simplicity**: Clear, maintainable code over clever solutions
 - **Extensibility**: Make it easy for others to fork and customize
@@ -19,27 +19,7 @@ Before you begin, ensure you have the following installed:
 
 - [Rust](https://rustup.rs/) via rustup. The repo's `rust-toolchain.toml` pins the version, and rustup installs it on the first `cargo` command.
 - [Bun](https://bun.sh/), at the version in `package.json`'s `packageManager` field
-- The [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform
-
-On Linux, also install:
-
-```bash
-# Ubuntu/Debian
-sudo apt update
-sudo apt install build-essential libasound2-dev pkg-config libssl-dev \
-  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-  librsvg2-dev libgtk-layer-shell0 libgtk-layer-shell-dev patchelf
-
-# Fedora/RHEL
-sudo dnf groupinstall "Development Tools"
-sudo dnf install alsa-lib-devel pkgconf openssl-devel \
-  gtk3-devel webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel \
-  gtk-layer-shell gtk-layer-shell-devel
-
-# Arch Linux
-sudo pacman -S base-devel alsa-lib pkgconf openssl \
-  gtk3 webkit2gtk-4.1 libappindicator-gtk3 librsvg gtk-layer-shell
-```
+- The [Tauri prerequisites for Windows](https://tauri.app/start/prerequisites/#windows)
 
 ### Setting Up Your Development Environment
 
@@ -48,14 +28,14 @@ sudo pacman -S base-devel alsa-lib pkgconf openssl \
 2. **Clone your fork**:
 
    ```bash
-   git clone git@github.com:YOUR_USERNAME/parrot.git
-   cd parrot
+   git clone git@github.com:YOUR_USERNAME/parrot-tempo.git
+   cd parrot-tempo
    ```
 
 3. **Add upstream remote**:
 
    ```bash
-   git remote add upstream git@github.com:rishiskhare/parrot.git
+   git remote add upstream git@github.com:karolwieczorek/parrot-tempo.git
    ```
 
 4. **Install dependencies**:
@@ -69,11 +49,11 @@ sudo pacman -S base-devel alsa-lib pkgconf openssl \
    bun run tauri dev
    ```
 
-No model download is required for development. On first launch, Parrot prompts you to download the TTS model (~200 MB) in the app.
+No model download is required for development. On first launch, Parrot Tempo prompts you to download the TTS model (~200 MB) in the app.
 
 ### Understanding the Codebase
 
-Parrot follows a clean architecture pattern:
+Parrot Tempo follows a clean architecture pattern:
 
 **Backend (Rust - `src-tauri/src/`):**
 
@@ -81,7 +61,7 @@ Parrot follows a clean architecture pattern:
 - `managers/tts.rs` - Streaming TTS synthesis and audio playback
 - `managers/model.rs` - Model download, extraction, and lifecycle
 - `managers/history.rs` - Utterance storage and retention
-- `audio_toolkit/` - Audio device enumeration and resampling
+- `audio.rs` - Audio output devices and WAV files
 - `commands/` - Tauri command handlers for frontend communication
 - `shortcut/` - Global keyboard shortcut handling
 - `settings.rs` - Application settings management
@@ -97,7 +77,7 @@ Parrot follows a clean architecture pattern:
 
 ### Before Submitting a Bug Report
 
-1. **Search existing issues** at [github.com/rishiskhare/parrot/issues](https://github.com/rishiskhare/parrot/issues)
+1. **Search existing issues** at [github.com/karolwieczorek/parrot-tempo/issues](https://github.com/karolwieczorek/parrot-tempo/issues)
 2. **Try the latest release** to see if the issue has been fixed
 3. **Set Log Level to Debug** in Settings → General, reproduce the issue, and find the log file under Log Directory in Settings → About
 
@@ -108,9 +88,9 @@ When creating a bug report, please include:
 **System Information:**
 
 - App version (found in settings or about section)
-- Operating System (e.g., macOS 14.1, Windows 11, Ubuntu 22.04)
-- CPU (e.g., Apple M2, Intel i7-12700K, AMD Ryzen 7 5800X)
-- GPU (e.g., Apple M2 GPU, NVIDIA RTX 4080, Intel UHD Graphics)
+- Windows version (e.g., Windows 11 24H2)
+- CPU (e.g., Intel i7-12700K, AMD Ryzen 7 5800X)
+- GPU (e.g., NVIDIA RTX 4080, Intel UHD Graphics)
 
 **Bug Details:**
 
@@ -129,7 +109,7 @@ Feature ideas belong in GitHub Issues. Use the [Feature Request template](.githu
 
 ### Before Suggesting a Feature
 
-1. **Search existing issues** at [github.com/rishiskhare/parrot/issues](https://github.com/rishiskhare/parrot/issues) (open and closed)
+1. **Search existing issues** at [github.com/karolwieczorek/parrot-tempo/issues](https://github.com/karolwieczorek/parrot-tempo/issues) (open and closed)
 
 ### Submitting a Feature Request
 
@@ -138,7 +118,7 @@ Feature ideas belong in GitHub Issues. Use the [Feature Request template](.githu
    - The problem you're trying to solve
    - Your proposed solution
    - Any alternatives you've considered
-   - How it fits with Parrot's philosophy
+   - How it fits with Parrot Tempo's philosophy
 
 ## 🔧 Making Code Contributions
 
@@ -147,18 +127,18 @@ Feature ideas belong in GitHub Issues. Use the [Feature Request template](.githu
 **This is critical:** Before writing any code, please do the following:
 
 1. **Search existing issues and PRs** - Check both open AND closed issues and pull requests. Someone may have already addressed this, or there may be a reason it was closed.
-   - [Open issues](https://github.com/rishiskhare/parrot/issues)
-   - [Closed issues](https://github.com/rishiskhare/parrot/issues?q=is%3Aissue+is%3Aclosed)
-   - [Open PRs](https://github.com/rishiskhare/parrot/pulls)
-   - [Closed PRs](https://github.com/rishiskhare/parrot/pulls?q=is%3Apr+is%3Aclosed)
+   - [Open issues](https://github.com/karolwieczorek/parrot-tempo/issues)
+   - [Closed issues](https://github.com/karolwieczorek/parrot-tempo/issues?q=is%3Aissue+is%3Aclosed)
+   - [Open PRs](https://github.com/karolwieczorek/parrot-tempo/pulls)
+   - [Closed PRs](https://github.com/karolwieczorek/parrot-tempo/pulls?q=is%3Apr+is%3Aclosed)
 
 2. **If something was previously closed** - If you want to revisit a closed issue or PR, you need to:
    - Provide a strong argument for why it should be reconsidered
    - Link to the original issue or PR in your description
 
-3. **Get community feedback for features** - PRs that build on an existing issue are **much more likely to be merged**. Open or link an issue first. This helps keep Parrot focused without becoming bloated.
+3. **Get community feedback for features** - PRs that build on an existing issue are **much more likely to be merged**. Open or link an issue first. This helps keep Parrot Tempo focused without becoming bloated.
 
-Community feedback is essential to keeping Parrot the best it can be for everyone. It helps prioritize what matters most and prevents feature creep.
+Community feedback is essential to keeping Parrot Tempo the best it can be for everyone. It helps prioritize what matters most and prevents feature creep.
 
 ### Development Workflow
 
@@ -177,7 +157,7 @@ Community feedback is essential to keeping Parrot the best it can be for everyon
    - Keep commits focused and atomic
 
 3. **Test thoroughly**:
-   - Test on your target platform(s)
+   - Test on Windows 11
    - Verify existing functionality still works
    - Test edge cases and error conditions
    - Check the log file to verify TTS and overlay behavior
@@ -213,10 +193,10 @@ Community feedback is essential to keeping Parrot the best it can be for everyon
    ```
 
 7. **Create a Pull Request**:
-   - Go to the [Parrot repository](https://github.com/rishiskhare/parrot)
+   - Go to the [Parrot Tempo repository](https://github.com/karolwieczorek/parrot-tempo)
    - Click "New Pull Request"
    - Select your fork and branch
-   - Fill out the PR template completely, including:
+   - In the description, include:
      - Clear description of changes
      - Links to related issues
      - How you tested the changes
@@ -256,7 +236,6 @@ Community feedback is essential to keeping Parrot the best it can be for everyon
 
 - Run the app in development mode: `bun run tauri dev`
 - Set Log Level to Debug and check the log file
-- Verify on multiple platforms if possible
 - Test with different output audio devices
 - Try various text inputs and voices
 
@@ -296,7 +275,6 @@ Documentation improvements are highly valued! You can contribute by:
 - Adding code comments and doc comments
 - Creating tutorials or guides
 - Improving error messages
-- Updating the project website content
 
 ## 🤝 Community Guidelines
 
@@ -316,15 +294,15 @@ Look for issues labeled `good first issue` or `help wanted` if you're new to the
 
 ## 📞 Getting Help
 
-- **Issues**: File bugs and questions at [GitHub Issues](https://github.com/rishiskhare/parrot/issues)
+- **Issues**: File bugs and questions at [GitHub Issues](https://github.com/karolwieczorek/parrot-tempo/issues)
 
 ## 📜 License
 
-By contributing to Parrot, you agree that your contributions will be licensed under the MIT License. See [LICENSE](LICENSE) for details.
+By contributing to Parrot Tempo, you agree that your contributions will be licensed under the MIT License. See [LICENSE](LICENSE) for details.
 
 ---
 
-**Thank you for contributing to Parrot!** Your efforts help make private, on-device text-to-speech more accessible and extensible for everyone.
+**Thank you for contributing to Parrot Tempo!** Your efforts help make private, on-device text-to-speech more accessible and extensible for everyone.
 
 ## Adding a TTS model family
 
