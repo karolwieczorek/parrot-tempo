@@ -4,6 +4,7 @@
     "beforeBuildCommand": "bun scripts/fetch-espeak-ng.ts && bun run build"
   },
   "bundle": {
+    "targets": ["nsis"],
     "resources": {
       "resources/": "resources/",
       "target/bundle-dlls/DirectML.dll": "DirectML.dll"
