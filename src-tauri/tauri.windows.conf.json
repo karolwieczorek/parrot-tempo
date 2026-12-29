@@ -1,5 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "bun scripts/fetch-espeak-ng.ts && bun run build"
+  },
   "bundle": {
     "resources": {
       "resources/": "resources/",
