@@ -9,6 +9,7 @@ import type {
   ShortcutError,
 } from "@/bindings";
 import { commands } from "@/bindings";
+import { listen } from "@tauri-apps/api/event";
 
 /** A shortcut change the backend refused. Nothing was saved. */
 export class ShortcutChangeError extends Error {
@@ -48,6 +49,8 @@ interface SettingsStore {
   setUpdating: (key: string, updating: boolean) => void;
   setOutputDevices: (devices: AudioDevice[]) => void;
 }
+
+let listensForSpeed = false;
 
 // Note: Default settings are now fetched from Rust via commands.getDefaultSettings()
 // This ensures platform-specific defaults (like overlay_position, shortcuts) work correctly
@@ -247,6 +250,19 @@ export const useSettingsStore = create<SettingsStore>()(
     // Initialize everything
     initialize: async () => {
       const { refreshSettings, loadDefaultSettings } = get();
+
+      // The tray menu and the player change the speed too. Several components
+      // call initialize, so listen only once.
+      if (!listensForSpeed) {
+        listensForSpeed = true;
+        listen<number>("tts-speed-changed", (event) =>
+          set((state) => ({
+            settings: state.settings
+              ? { ...state.settings, tts_speed: event.payload }
+              : null,
+          })),
+        ).catch(console.error);
+      }
 
       // Output devices are loaded by App.tsx once onboarding completes.
       await Promise.all([loadDefaultSettings(), refreshSettings()]);

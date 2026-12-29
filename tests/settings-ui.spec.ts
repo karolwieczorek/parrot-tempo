@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { mockTauri, invokeCalls } from "./tauri-mock";
+import { mockTauri, invokeCalls, emitEvent } from "./tauri-mock";
 
 const sections = [
   "General",
@@ -73,6 +73,16 @@ test.describe("Settings UI (mocked Tauri backend)", () => {
     await expect(page.getByText("Kokoro-82M Settings")).toHaveCount(0);
     await expect(page.getByText("Voice", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Language", { exact: true })).toHaveCount(0);
+  });
+
+  test("a speed chosen in the tray menu or the player shows on General", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "1.0x" })).toBeVisible();
+    await emitEvent(page, "tts-speed-changed", 1.5);
+    await expect(page.getByRole("button", { name: "1.5x" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "1.0x" })).toHaveCount(0);
   });
 
   test("Shortcuts holds the shortcut controls", async ({ page }) => {
