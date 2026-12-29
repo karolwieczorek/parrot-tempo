@@ -4,6 +4,8 @@ import {
   invokeCalls,
   languagesView,
   savedLanguage,
+  supertonicLanguage,
+  type Engine,
 } from "./tauri-mock";
 
 const system = savedLanguage("system");
@@ -18,6 +20,8 @@ const row = (page: Page, code: string) =>
 const rows = (page: Page) => page.locator('[data-testid^="language-row-"]');
 const handle = (page: Page, code: string) =>
   row(page, code).getByTestId("language-handle");
+const engine = (page: Page, code: string) =>
+  row(page, code).getByTestId("language-engine").getByRole("button").first();
 const voice = (page: Page, code: string) =>
   row(page, code).getByTestId("language-voice").getByRole("button").first();
 const remove = (page: Page, code: string) =>
@@ -76,11 +80,13 @@ test.describe("Languages page", () => {
     await expect(page.getByTestId("language-in-use")).toHaveCount(0);
 
     await expect(page.getByTestId("languages-note")).toHaveText(
-      "Use System Language follows Windows (here en-US). Only languages with Kokoro voices can be added: English, Spanish, French, Hindi, Italian, Japanese, Portuguese (Brazil) and Mandarin.",
+      "Use System Language follows Windows (here en-US). The languages of the installed voice models can be added. Each language is read by one of the voice models that read it. Supertonic 3, in Models, reads 24 more languages, such as German, Polish and Korean.",
     );
+    // With one engine installed there is nothing to choose or to name.
+    await expect(page.getByTestId("language-engine")).toHaveCount(0);
   });
 
-  test("the languages that can be added are the Kokoro ones not saved yet", async ({
+  test("the languages that can be added are the backend's ones not saved yet", async ({
     page,
   }) => {
     await openLanguages(page);
@@ -303,7 +309,114 @@ test.describe("Languages page", () => {
     expect((await callsTo(page, "reorder_languages")).length).toBe(1);
   });
 
-  test("a system language without a Kokoro voice says what reads instead", async ({
+  test("each language is read by an engine, chosen where two read it", async ({
+    page,
+  }) => {
+    const both = { installed: ["Kokoro", "Supertonic"] };
+    const engines: Engine[] = ["Kokoro", "Supertonic"];
+    const spanishByKokoro = { ...spanish, engines };
+    const polish = supertonicLanguage("pl", "Polish");
+    const mandarin = savedLanguage("zh");
+    const saved = [spanishByKokoro, polish, mandarin];
+    await openLanguages(page, {
+      get_languages: languagesView(saved, both),
+      set_language_engine: languagesView(
+        [
+          supertonicLanguage("es", "Spanish", ["Kokoro", "Supertonic"]),
+          polish,
+          mandarin,
+        ],
+        both,
+      ),
+      set_language_voice: languagesView(
+        [
+          supertonicLanguage("es", "Spanish", ["Kokoro", "Supertonic"], "M3"),
+          polish,
+          mandarin,
+        ],
+        both,
+      ),
+    });
+    // Supertonic 3 is installed: the note doesn't point at it.
+    await expect(page.getByTestId("languages-note")).not.toContainText(
+      "Supertonic 3",
+    );
+    // Polish and Mandarin have one engine each, named under the language.
+    await expect(row(page, "pl").getByTestId("language-engine")).toHaveCount(0);
+    await expect(row(page, "pl").getByTestId("language-tag")).toHaveText(
+      "pl · Supertonic 3",
+    );
+    await expect(row(page, "zh").getByTestId("language-tag")).toHaveText(
+      "zh · Kokoro",
+    );
+    await expect(voice(page, "pl")).toHaveText("Female 1");
+
+    // Spanish is read by either.
+    await expect(row(page, "es").getByTestId("language-tag")).toHaveText("es");
+    await expect(engine(page, "es")).toHaveText("Kokoro");
+    await expect(voice(page, "es")).toHaveText("Dora");
+    await engine(page, "es").click();
+    await expect(options(page)).toHaveText(["Kokoro", "Supertonic 3"]);
+    await page
+      .getByRole("option", { name: "Supertonic 3", exact: true })
+      .click();
+    expect(await callsTo(page, "set_language_engine")).toEqual([
+      { code: "es", engine: "Supertonic" },
+    ]);
+    await expect(engine(page, "es")).toHaveText("Supertonic 3");
+    await expect(voice(page, "es")).toHaveText("Female 1");
+
+    await voice(page, "es").click();
+    await expect(options(page)).toHaveText([
+      "Female 1",
+      "Female 2",
+      "Female 3",
+      "Female 4",
+      "Female 5",
+      "Male 1",
+      "Male 2",
+      "Male 3",
+      "Male 4",
+      "Male 5",
+    ]);
+    await page.getByRole("option", { name: "Male 3", exact: true }).click();
+    expect(await callsTo(page, "set_language_voice")).toEqual([
+      { code: "es", voice: "M3" },
+    ]);
+    await expect(voice(page, "es")).toHaveText("Male 3");
+  });
+
+  test("a language whose engine isn't installed says so and can be removed", async ({
+    page,
+  }) => {
+    const polish = {
+      ...supertonicLanguage("pl", "Polish", [], "M2"),
+      engine_installed: false,
+      voices: [],
+    };
+    await openLanguages(page, {
+      get_languages: languagesView([system, polish]),
+      remove_language: languagesView([system]),
+    });
+    await expect(
+      row(page, "pl").getByTestId("language-engine-missing"),
+    ).toHaveText(
+      "Supertonic 3 isn't installed, so texts in this language can't be read. Download it in Models.",
+    );
+    await expect(
+      row(page, "system").getByTestId("language-engine-missing"),
+    ).toHaveCount(0);
+    // Its voice is kept and shown, and can't be changed for now.
+    await expect(voice(page, "pl")).toHaveText("Male 2");
+    await expect(voice(page, "pl")).toBeDisabled();
+    await expect(row(page, "pl").getByTestId("language-engine")).toHaveCount(0);
+    await expect(row(page, "pl").getByTestId("language-tag")).toHaveText("pl");
+
+    await remove(page, "pl").click();
+    expect(await order(page)).toEqual(["system"]);
+  });
+
+  test("a system language no installed engine reads says what reads instead", async ({
     page,
   }) => {
     const polish = {
@@ -315,7 +428,7 @@ test.describe("Languages page", () => {
       get_languages: languagesView([polish], { system_locale: "pl-PL" }),
     });
     await expect(row(page, "system").getByTestId("language-tag")).toHaveText(
-      "pl-PL · Polish has no Kokoro voice yet, so this reads in English (US)",
+      "pl-PL · no installed voice model reads Polish, so this reads in English (US)",
     );
     await expect(voice(page, "system")).toHaveText("Heart");
     await expect(page.getByTestId("languages-note")).toContainText(

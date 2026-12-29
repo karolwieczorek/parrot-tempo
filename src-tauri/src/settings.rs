@@ -194,8 +194,6 @@ pub struct AppSettings {
     pub start_hidden: bool,
     #[serde(default = "default_autostart_enabled")]
     pub autostart_enabled: bool,
-    #[serde(default = "default_model")]
-    pub selected_model: String,
     #[serde(default)]
     pub selected_output_device: Option<String>,
     /// On: each text is read in the saved language it is written in, or in
@@ -227,10 +225,6 @@ pub struct AppSettings {
     pub history_enabled: bool,
     #[serde(default = "default_tts_speed")]
     pub tts_speed: f32,
-}
-
-fn default_model() -> String {
-    "".to_string()
 }
 
 fn default_start_hidden() -> bool {
@@ -361,7 +355,6 @@ pub fn get_default_settings() -> AppSettings {
         bindings,
         start_hidden: default_start_hidden(),
         autostart_enabled: default_autostart_enabled(),
-        selected_model: "".to_string(),
         selected_output_device: None,
         auto_detect_language: default_auto_detect_language(),
         languages: vec![SavedLanguage::system()],
@@ -390,7 +383,9 @@ fn parse_settings(stored: &Value) -> (AppSettings, bool) {
 
 /// Gives settings from before the saved languages (Parrot Tempo 0.1.3 and
 /// earlier) their list, made from the language and the voice they chose,
-/// and tidies a list that is there. Returns whether anything changed.
+/// and tidies a list that is there. A list from before languages said which
+/// engine reads them gets Kokoro, the engine that read them all. Returns
+/// whether anything changed.
 fn update_languages(settings: &mut AppSettings, stored: &Value, system: &SystemLanguage) -> bool {
     let listed = stored
         .get("languages")
@@ -407,6 +402,22 @@ fn update_languages(settings: &mut AppSettings, stored: &Value, system: &SystemL
         return true;
     }
     let tidied = languages::tidy(&mut settings.languages);
+    // Entries stored without an engine are from before there were two. One
+    // stored with `null` is newer: its engine is chosen as it reads.
+    let stored_without_engine = |entry: &SavedLanguage| {
+        stored["languages"].as_array().is_some_and(|list| {
+            list.iter().any(|stored| {
+                stored.get("code").and_then(Value::as_str) == Some(entry.code.as_str())
+                    && stored.get("engine").is_none()
+            })
+        })
+    };
+    let mut adopted = false;
+    for entry in settings.languages.iter_mut() {
+        if stored_without_engine(entry) {
+            adopted |= languages::adopt_kokoro(std::slice::from_mut(entry));
+        }
+    }
     // A language the tray menu chose may have been removed since.
     let chosen_is_gone = settings
         .chosen_language
@@ -415,7 +426,7 @@ fn update_languages(settings: &mut AppSettings, stored: &Value, system: &SystemL
     if chosen_is_gone {
         settings.chosen_language = None;
     }
-    tidied || chosen_is_gone
+    tidied || adopted || chosen_is_gone
 }
 
 /// Gives a binding stored as "disabled" its default keys back, switched off.
@@ -662,7 +673,6 @@ mod tests {
         });
         let parsed: AppSettings = serde_json::from_value(minimal).unwrap();
         assert_eq!(parsed.model_unload_timeout, ModelUnloadTimeout::Never);
-        assert_eq!(parsed.selected_model, defaults.selected_model);
         assert_eq!(parsed.tts_speed, defaults.tts_speed);
         assert_eq!(parsed.history_limit, defaults.history_limit);
     }
@@ -673,6 +683,25 @@ mod tests {
         stored["tts_shorten_first_chunk"] = serde_json::json!(false);
         let (_, repaired) = parse_settings(&stored);
         assert!(!repaired);
+    }
+
+    /// There is no active model any more: each saved language says which
+    /// engine reads it. A file that names one, whatever it names, loads as it
+    /// is, and the value stays in the file for older versions.
+    #[test]
+    fn the_active_model_of_an_old_file_is_ignored() {
+        for selected in ["kokoro", "supertonic-3", "a-model-that-is-gone", ""] {
+            let mut stored = stored_defaults();
+            stored["selected_model"] = serde_json::json!(selected);
+            let (settings, changed) = parse_settings(&stored);
+            assert!(!changed, "{selected}");
+            assert_eq!(settings.languages, get_default_settings().languages);
+            let saved = merge_into_stored(Some(stored), &settings);
+            assert_eq!(saved["selected_model"], selected);
+        }
+        assert!(to_object(&get_default_settings())
+            .get("selected_model")
+            .is_none());
     }
 
     /// The tray icon, selection watching and update checks are no longer
@@ -1118,6 +1147,69 @@ mod tests {
         let (settings, changed) = read_on(&stored, "en-US");
         assert!(changed);
         assert_eq!(language_codes(&settings), [languages::SYSTEM]);
+    }
+
+    #[test]
+    fn a_list_from_before_the_second_engine_is_read_by_kokoro() {
+        use crate::managers::model::EngineType;
+        let mut stored = stored_defaults();
+        stored["languages"] = serde_json::json!([
+            { "code": "system", "voice": "af_bella" },
+            { "code": "es" },
+            { "code": "ja", "voice": "jf_nezumi" },
+        ]);
+        stored["auto_detect_language"] = serde_json::json!(false);
+        stored["chosen_language"] = serde_json::json!("ja");
+        let (settings, changed) = read_on(&stored, "en-US");
+        // The file is written again, so the engines are saved.
+        assert!(changed);
+        assert_eq!(language_codes(&settings), [languages::SYSTEM, "es", "ja"]);
+        for entry in &settings.languages {
+            assert_eq!(entry.engine, Some(EngineType::Kokoro), "{}", entry.code);
+        }
+        // Nothing the user chose is lost.
+        assert_eq!(settings.languages[0].voice.as_deref(), Some("af_bella"));
+        assert_eq!(settings.languages[1].voice, None);
+        assert_eq!(settings.languages[2].voice.as_deref(), Some("jf_nezumi"));
+        assert!(!settings.auto_detect_language);
+        assert_eq!(settings.chosen_language.as_deref(), Some("ja"));
+
+        let saved = merge_into_stored(Some(stored), &settings);
+        assert_eq!(saved["languages"][1]["engine"], "Kokoro");
+        let (again, changed) = read_on(&saved, "en-US");
+        assert!(!changed);
+        assert_eq!(again.languages, settings.languages);
+    }
+
+    #[test]
+    fn engines_chosen_since_are_kept() {
+        use crate::managers::model::EngineType;
+        let mut stored = stored_defaults();
+        // "Use System Language" keeps no engine, and that isn't an old list.
+        stored["languages"] = serde_json::json!([
+            { "code": "system", "engine": null, "voice": null },
+            { "code": "pl", "engine": "Supertonic", "voice": "M2" },
+            { "code": "es", "engine": "Kokoro", "voice": null },
+        ]);
+        let (settings, changed) = read_on(&stored, "en-US");
+        assert!(!changed);
+        let engines: Vec<_> = settings.languages.iter().map(|l| &l.engine).collect();
+        assert_eq!(
+            engines,
+            [
+                &None,
+                &Some(EngineType::Supertonic),
+                &Some(EngineType::Kokoro)
+            ]
+        );
+        assert_eq!(settings.languages[1].voice.as_deref(), Some("M2"));
+
+        // An engine a newer version saved doesn't cost the list.
+        stored["languages"][1]["engine"] = serde_json::json!("Zonos");
+        let (settings, _) = read_on(&stored, "en-US");
+        assert_eq!(language_codes(&settings), [languages::SYSTEM, "pl", "es"]);
+        assert_eq!(settings.languages[1].engine, None);
+        assert_eq!(settings.languages[1].voice.as_deref(), Some("M2"));
     }
 
     #[test]

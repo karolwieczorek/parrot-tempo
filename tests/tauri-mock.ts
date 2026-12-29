@@ -29,7 +29,6 @@ export const defaultSettings = {
   log_level: "debug",
   model_unload_timeout: "never",
   overlay_position: "none",
-  selected_model: "kokoro",
   selected_output_device: null,
   start_hidden: false,
   tts_speed: 1.0,
@@ -60,7 +59,26 @@ const LANGUAGE_NAMES: Record<string, string> = {
   zh: "Mandarin",
 };
 
-/** A saved language's row as the backend describes it, on US English Windows. */
+export type Engine = "Kokoro" | "Supertonic";
+
+/** Supertonic's voices: each reads every language Supertonic reads. */
+export const SUPERTONIC_VOICES = [
+  "F1",
+  "F2",
+  "F3",
+  "F4",
+  "F5",
+  "M1",
+  "M2",
+  "M3",
+  "M4",
+  "M5",
+];
+
+/**
+ * A saved language's row as the backend describes it, on US English Windows
+ * with only Kokoro installed.
+ */
 export const savedLanguage = (code: string, voice?: string) => {
   const language = code === "system" ? "en-US" : code;
   return {
@@ -68,10 +86,31 @@ export const savedLanguage = (code: string, voice?: string) => {
     name: LANGUAGE_NAMES[code],
     tag: language,
     fallback: null as string | null,
+    engine: "Kokoro" as Engine,
+    engines: ["Kokoro"] as Engine[],
+    engine_installed: true,
     voice: voice ?? VOICES[language][0],
     voices: VOICES[language],
   };
 };
+
+/** A row Supertonic reads, with both engines installed. */
+export const supertonicLanguage = (
+  code: string,
+  name: string,
+  engines: Engine[] = ["Supertonic"],
+  voice = "F1",
+) => ({
+  code,
+  name,
+  tag: code,
+  fallback: null as string | null,
+  engine: "Supertonic" as Engine,
+  engines,
+  engine_installed: true,
+  voice,
+  voices: SUPERTONIC_VOICES,
+});
 
 /** What the backend answers for the Languages page with these saved rows. */
 export const languagesView = (
@@ -85,6 +124,7 @@ export const languagesView = (
   addable: Object.entries(LANGUAGE_NAMES)
     .filter(([code]) => !saved.some((row) => row.code === code))
     .map(([code, name]) => ({ code, name })),
+  installed: ["Kokoro"] as Engine[],
   ...change,
 });
 

@@ -1,8 +1,7 @@
 use crate::managers::model::{ModelInfo, ModelManager};
 use crate::managers::tts::TTSManager;
-use crate::settings::{get_settings, write_settings};
 use std::sync::Arc;
-use tauri::{AppHandle, State};
+use tauri::State;
 
 #[tauri::command]
 #[specta::specta]
@@ -39,19 +38,10 @@ pub async fn get_model_license(
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_model(
-    app_handle: AppHandle,
     model_manager: State<'_, Arc<ModelManager>>,
     tts_manager: State<'_, Arc<TTSManager>>,
     model_id: String,
 ) -> Result<(), String> {
-    // If deleting the active model, clear the setting
-    let settings = get_settings(&app_handle);
-    if settings.selected_model == model_id {
-        let mut settings = get_settings(&app_handle);
-        settings.selected_model = String::new();
-        write_settings(&app_handle, settings);
-    }
-
     // Unload TTS model from memory if it's the one being deleted
     if tts_manager.is_model_id_loaded(&model_id) {
         tts_manager.unload_model();
@@ -62,73 +52,14 @@ pub async fn delete_model(
         .map_err(|e| e.to_string())
 }
 
+/// The ids of the models that are loaded: one per engine a text has
+/// needed since the last unload.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_active_model(
-    app_handle: AppHandle,
-    model_manager: State<'_, Arc<ModelManager>>,
+pub async fn get_loaded_models(
     tts_manager: State<'_, Arc<TTSManager>>,
-    model_id: String,
-) -> Result<(), String> {
-    // Check if model exists and is available
-    let model_info = model_manager
-        .get_model_info(&model_id)
-        .ok_or_else(|| format!("Model not found: {}", model_id))?;
-
-    if !model_info.is_downloaded {
-        return Err(format!("Model not downloaded: {}", model_id));
-    }
-
-    // Persist the selection
-    let mut settings = get_settings(&app_handle);
-    settings.selected_model = model_id.clone();
-    write_settings(&app_handle, settings);
-
-    // Swap engines if another model is loaded, then preload in the background.
-    if tts_manager.is_model_loaded()
-        && tts_manager.get_current_model().as_deref() != Some(model_id.as_str())
-    {
-        tts_manager.unload_model();
-    }
-    tts_manager.initiate_model_load();
-
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_current_model(
-    app_handle: AppHandle,
-    model_manager: State<'_, Arc<ModelManager>>,
-    tts_manager: State<'_, Arc<TTSManager>>,
-) -> Result<String, String> {
-    if let Some(runtime_model) = tts_manager.get_current_model() {
-        return Ok(runtime_model);
-    }
-
-    let settings = get_settings(&app_handle);
-    let selected_model = settings.selected_model;
-    if selected_model.is_empty() {
-        return Ok(String::new());
-    }
-
-    let model_is_downloaded = model_manager
-        .get_model_info(&selected_model)
-        .map(|model| model.is_downloaded)
-        .unwrap_or(false);
-    if !model_is_downloaded {
-        return Ok(String::new());
-    }
-
-    Ok(selected_model)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_tts_model_status(
-    tts_manager: State<'_, Arc<TTSManager>>,
-) -> Result<Option<String>, String> {
-    Ok(tts_manager.get_current_model())
+) -> Result<Vec<String>, String> {
+    Ok(tts_manager.loaded_models())
 }
 
 #[tauri::command]

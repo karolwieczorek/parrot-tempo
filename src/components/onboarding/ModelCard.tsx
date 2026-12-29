@@ -1,28 +1,26 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Check,
-  Download,
-  Globe,
-  Loader2,
-  ScrollText,
-  Trash2,
-} from "lucide-react";
+import { Check, Download, Globe, ScrollText, Trash2 } from "lucide-react";
 import type { ModelInfo } from "@/bindings";
 import { formatModelSize } from "../../lib/utils/format";
 import { languageName } from "../../lib/utils/languageName";
 import Badge from "../ui/Badge";
 import { Button } from "../ui/Button";
 
-export type ModelCardStatus =
-  "downloadable" | "downloading" | "switching" | "active" | "available";
+export type ModelCardStatus = "downloadable" | "downloading" | "installed";
 
 interface ModelCardProps {
   model: ModelInfo;
   variant?: "default" | "featured";
   status?: ModelCardStatus;
   disabled?: boolean;
-  onSelect: (modelId: string) => void;
+  /** The model is in memory. */
+  loaded?: boolean;
+  /**
+   * The names of the saved languages the model reads, on an installed model.
+   * Empty: it reads none of them.
+   */
+  reads?: string[];
   onDownload?: (modelId: string) => void;
   onDelete?: (modelId: string) => void;
   onCancel?: (modelId: string) => void;
@@ -38,7 +36,8 @@ const ModelCard: React.FC<ModelCardProps> = ({
   variant = "default",
   status = "downloadable",
   disabled = false,
-  onSelect,
+  loaded = false,
+  reads,
   onDownload,
   onDelete,
   onCancel,
@@ -56,16 +55,14 @@ const ModelCard: React.FC<ModelCardProps> = ({
           language: languageName(model.supported_languages[0], i18n.language),
         })
       : t("modelSelector.capabilities.multiLanguage");
-  const isClickable =
-    status === "available" || status === "active" || status === "downloadable";
+  // Only a download starts from the card: nothing is selected, since each
+  // saved language says which model reads it.
+  const isClickable = status === "downloadable" && !!onDownload;
 
   const baseClasses =
     "flex flex-col rounded-xl px-4 py-3 gap-2 text-left transition-all duration-200";
 
   const getVariantClasses = () => {
-    if (status === "active") {
-      return "border-2 border-logo-primary/50 bg-logo-primary/10";
-    }
     if (isFeatured) {
       return "border-2 border-logo-primary/25 bg-logo-primary/5";
     }
@@ -80,14 +77,10 @@ const ModelCard: React.FC<ModelCardProps> = ({
 
   const handleClick = () => {
     if (!isClickable || disabled) return;
-    if (status === "downloadable" && onDownload) {
-      onDownload(model.id);
-    } else {
-      onSelect(model.id);
-    }
+    onDownload?.(model.id);
   };
 
-  const isInstalled = status === "available" || status === "active";
+  const isInstalled = status === "installed";
   const showViewLicense =
     isInstalled && model.requires_license_acceptance && !!onViewLicense;
   const showDelete = isInstalled && !!onDelete;
@@ -126,22 +119,31 @@ const ModelCard: React.FC<ModelCardProps> = ({
             {showRecommended && model.is_recommended && (
               <Badge variant="primary">{t("onboarding.recommended")}</Badge>
             )}
-            {status === "active" && (
-              <Badge variant="primary">
-                <Check className="w-3 h-3 mr-1" />
-                {t("modelSelector.active")}
-              </Badge>
-            )}
-            {status === "switching" && (
-              <Badge variant="secondary">
-                <Loader2 className="w-3 h-3 mr-1 animate-spin" />
-                {t("modelSelector.switching")}
-              </Badge>
+            {isInstalled && loaded && (
+              <span
+                data-testid="model-loaded"
+                title={t("modelSelector.loadedTitle")}
+              >
+                <Badge variant="secondary">
+                  <Check className="w-3 h-3 mr-1" />
+                  {t("modelSelector.loaded")}
+                </Badge>
+              </span>
             )}
           </div>
           <p className="text-text/60 text-sm leading-relaxed">
             {model.description}
           </p>
+          {isInstalled && reads && (
+            <p
+              data-testid="model-reads"
+              className="mt-1 text-[13px] leading-snug text-text/70"
+            >
+              {reads.length > 0
+                ? t("settings.models.reads", { languages: reads.join(", ") })
+                : t("settings.models.readsNone")}
+            </p>
+          )}
         </div>
         {(model.accuracy_score > 0 || model.speed_score > 0) && (
           <div className="hidden sm:grid grid-cols-[auto_4rem] items-center gap-x-2 gap-y-1 ml-4 shrink-0">

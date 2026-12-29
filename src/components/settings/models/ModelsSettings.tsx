@@ -1,10 +1,16 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 import type { ModelCardStatus } from "@/components/onboarding";
 import { ModelCard } from "@/components/onboarding";
 import { useModelStore } from "@/stores/modelStore";
-import { commands, type ModelInfo } from "@/bindings";
+import {
+  commands,
+  type LanguagesView,
+  type ModelInfo,
+  type SavedLanguageView,
+} from "@/bindings";
 import { LicenseDialog } from "./LicenseDialog";
 
 /** The license dialog: asking before a download, or only showing the text. */
@@ -17,57 +23,72 @@ interface LicensePrompt {
 
 export const ModelsSettings: React.FC = () => {
   const { t } = useTranslation();
-  const [switchingModelId, setSwitchingModelId] = useState<string | null>(null);
+  // The saved languages: each says which engine, so which model, reads it.
+  const [saved, setSaved] = useState<SavedLanguageView[]>([]);
   const [licensePrompt, setLicensePrompt] = useState<LicensePrompt | null>(
     null,
   );
   const {
     models,
-    currentModel,
+    loadedModels,
     downloadingModels,
     downloadProgress,
     downloadStats,
     loading,
     downloadModel,
     cancelDownload,
-    selectModel,
     deleteModel,
   } = useModelStore();
+
+  // The saved languages change on the Languages page, in the tray menu and
+  // when a model is downloaded or deleted; each change arrives as an event.
+  useEffect(() => {
+    let stopped = false;
+    let heardEvent = false;
+    const unlisten = listen<LanguagesView>("languages-changed", (event) => {
+      heardEvent = true;
+      if (!stopped) setSaved(event.payload.saved);
+    });
+    commands
+      .getLanguages()
+      .then((view) => {
+        if (!stopped && !heardEvent) setSaved(view.saved);
+      })
+      .catch(console.error);
+    return () => {
+      stopped = true;
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
+
+  /** The names of the saved languages `model` reads. */
+  const readBy = (model: ModelInfo): string[] =>
+    saved
+      .filter((row) => row.engine_installed && row.engine === model.engine_type)
+      .map((row) => t(`settings.languages.names.${row.code}`, row.name));
 
   const getModelStatus = (modelId: string): ModelCardStatus => {
     if (modelId in downloadingModels) {
       return "downloading";
     }
-    if (switchingModelId === modelId) {
-      return "switching";
-    }
-    if (modelId === currentModel) {
-      return "active";
-    }
     const model = models.find((m) => m.id === modelId);
     if (model?.is_downloaded) {
-      return "available";
+      return "installed";
     }
     return "downloadable";
-  };
-
-  const handleModelSelect = async (modelId: string) => {
-    setSwitchingModelId(modelId);
-    try {
-      await selectModel(modelId);
-    } finally {
-      setSwitchingModelId(null);
-    }
   };
 
   const handleModelDelete = async (modelId: string) => {
     const model = models.find((m) => m.id === modelId);
     const modelName = model?.name || modelId;
-    const isActive = modelId === currentModel;
+    const reads = model ? readBy(model) : [];
 
     const confirmed = await ask(
-      isActive
-        ? t("settings.models.deleteActiveConfirm", { modelName })
+      reads.length > 0
+        ? t("settings.models.deleteReadingConfirm", {
+            modelName,
+            languages: reads.join(", "),
+          })
         : t("settings.models.deleteConfirm", { modelName }),
       {
         title: t("settings.models.deleteTitle"),
@@ -144,18 +165,19 @@ export const ModelsSettings: React.FC = () => {
       }
     }
 
-    // Active model first
-    downloaded.sort((a, b) => {
-      if (a.id === currentModel) return -1;
-      if (b.id === currentModel) return 1;
-      return 0;
-    });
+    // The catalog comes in no order: the recommended model first, then by
+    // name.
+    const byName = (a: ModelInfo, b: ModelInfo) =>
+      Number(b.is_recommended) - Number(a.is_recommended) ||
+      a.name.localeCompare(b.name);
+    downloaded.sort(byName);
+    available.sort(byName);
 
     return {
       downloadedModels: downloaded,
       availableModels: available,
     };
-  }, [models, downloadingModels, currentModel]);
+  }, [models, downloadingModels]);
 
   if (loading) {
     return (
@@ -172,7 +194,8 @@ export const ModelsSettings: React.FC = () => {
       key={model.id}
       model={model}
       status={getModelStatus(model.id)}
-      onSelect={handleModelSelect}
+      loaded={loadedModels.includes(model.id)}
+      reads={readBy(model)}
       onDownload={handleModelDownload}
       onViewLicense={(modelId) => void openLicense(modelId, "view")}
       onDelete={handleModelDelete}

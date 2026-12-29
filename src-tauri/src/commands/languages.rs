@@ -5,23 +5,18 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::languages::{self, LanguagesView, ListError, SystemLanguage};
+use crate::languages::{self, Installed, LanguagesView, ListError, SystemLanguage};
 use crate::managers::model::EngineType;
 use crate::managers::tts::TTSManager;
 use crate::settings::{self, AppSettings};
 
-/// The voices to choose from: the ones the model said it has, or Kokoro's
-/// standard voices until a model has loaded.
-pub(crate) fn available_voices(app: &AppHandle) -> Vec<String> {
-    let known = app
-        .try_state::<Arc<TTSManager>>()
-        .map(|speech| speech.known_voices(&EngineType::Kokoro))
-        .unwrap_or_default();
-    if known.is_empty() {
-        languages::standard_voices()
-    } else {
-        known
-    }
+/// The engines that are installed, each with the voices to choose from:
+/// the ones its model said it has, or its standard voices until it has
+/// loaded.
+pub(crate) fn installed_engines(app: &AppHandle) -> Installed {
+    app.try_state::<Arc<TTSManager>>()
+        .map(|speech| speech.installed_engines())
+        .unwrap_or_default()
 }
 
 fn view_of(app: &AppHandle, settings: &AppSettings, system: &SystemLanguage) -> LanguagesView {
@@ -30,7 +25,7 @@ fn view_of(app: &AppHandle, settings: &AppSettings, system: &SystemLanguage) -> 
         settings.auto_detect_language,
         settings.chosen_language.as_deref(),
         system,
-        &available_voices(app),
+        &installed_engines(app),
     )
 }
 
@@ -81,10 +76,22 @@ pub(crate) fn read_everything_in(app: &AppHandle, code: &str) -> Result<Language
 
 /// Makes `voice` the voice of the saved language `code`.
 pub(crate) fn set_voice(app: &AppHandle, code: &str, voice: &str) -> Result<LanguagesView, String> {
-    let available = available_voices(app);
+    let installed = installed_engines(app);
     update(app, |settings, system| {
-        languages::set_voice(&mut settings.languages, code, voice, system, &available)
+        languages::set_voice(&mut settings.languages, code, voice, system, &installed)
     })
+}
+
+/// Tells the Languages page and the tray menu that an engine was installed
+/// or deleted: the languages that can be read and added changed.
+pub(crate) fn engines_changed(app: &AppHandle) {
+    let view = view_of(
+        app,
+        &settings::get_settings(app),
+        &SystemLanguage::current(),
+    );
+    let _ = app.emit("languages-changed", &view);
+    crate::tray_menu::refresh(app);
 }
 
 /// What the Languages page shows.
@@ -108,8 +115,9 @@ pub fn set_auto_detect_language(app: AppHandle, enabled: bool) -> Result<Languag
 #[tauri::command]
 #[specta::specta]
 pub fn add_language(app: AppHandle, code: String) -> Result<LanguagesView, String> {
+    let installed = installed_engines(&app);
     update(&app, |settings, _| {
-        languages::add(&mut settings.languages, &code)
+        languages::add(&mut settings.languages, &code, &installed)
     })
 }
 
@@ -140,4 +148,19 @@ pub fn set_language_voice(
     voice: String,
 ) -> Result<LanguagesView, String> {
     set_voice(&app, &code, &voice)
+}
+
+/// Chooses the engine that reads a saved language, among the installed
+/// ones that read it. Its voice starts over at the engine's default.
+#[tauri::command]
+#[specta::specta]
+pub fn set_language_engine(
+    app: AppHandle,
+    code: String,
+    engine: EngineType,
+) -> Result<LanguagesView, String> {
+    let installed = installed_engines(&app);
+    update(&app, |settings, system| {
+        languages::set_engine(&mut settings.languages, &code, &engine, system, &installed)
+    })
 }
