@@ -85,6 +85,20 @@ test.describe("Settings UI (mocked Tauri backend)", () => {
     await expect(page.getByRole("button", { name: "1.0x" })).toHaveCount(0);
   });
 
+  test("every page opens at its top", async ({ page }) => {
+    // Too short for General, so it scrolls.
+    await page.setViewportSize({ width: 680, height: 300 });
+    await page.goto("/");
+    const content = page.getByTestId("page-content");
+    await expect(page.getByText("Speech Speed")).toBeVisible();
+    await content.evaluate((element) => element.scrollTo(0, 150));
+    expect(await content.evaluate((element) => element.scrollTop)).toBe(150);
+
+    await page.getByText("Shortcuts", { exact: true }).first().click();
+    await expect(page.getByTestId("shortcut-keys").first()).toBeAttached();
+    expect(await content.evaluate((element) => element.scrollTop)).toBe(0);
+  });
+
   test("Shortcuts holds the shortcut controls", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByTestId("shortcut-keys")).toHaveCount(0);
