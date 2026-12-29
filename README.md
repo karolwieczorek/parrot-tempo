@@ -24,8 +24,9 @@ Parrot Tempo is in early development. So far it adds:
 - **A tray icon that follows your selection** (Windows). Select text in any app and the tray icon turns into a play button: left-click it to read the text. While reading it's a pause button, so a click pauses or resumes. Right-click opens the menu.
 - **A player in the speaking pill.** Hover the pill to open it: seek bar, previous and next sentence, play/pause, and speed from 0.75x to 2x (click or scroll the speed chip).
 - **A new tray menu** with Read selection, Read clipboard, Read last text again, Pause, Stop, and Speed and Voice submenus.
-- **New settings** with General, Shortcuts, Languages, History and About pages. Each shortcut has its own keys, reset and on/off switch, and the row tells you when another app already uses its keys.
-- **Several languages at once.** Save languages with a voice for each, and each text is read in the language it's written in (see [Languages and voices](#languages-and-voices)).
+- **New settings** with General, Shortcuts, Languages, Models, History and About pages. Each shortcut has its own keys, reset and on/off switch, and the row tells you when another app already uses its keys.
+- **A second voice model, Supertonic 3** (optional). It adds 24 languages, including German, Polish, Russian and Korean. Download it in **Settings → Models**.
+- **Several languages at once.** Save languages with a voice model and a voice for each, and each text is read in the language it's written in (see [Languages and voices](#languages-and-voices)).
 - **Its own app identity, without auto-updates.** Check the [releases page](https://github.com/karolwieczorek/parrot-tempo/releases) for new versions.
 
 Planned:
@@ -42,7 +43,7 @@ Planned:
 
 You can change the shortcut or switch it off in **Settings → Shortcuts**. The same page has shortcuts for play/pause (`Option+P` on macOS, `Alt+P` on Windows, off until you switch it on), Stop, Read clipboard and Read last text again.
 
-Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB model that runs on any modern CPU. Your text never leaves your device.
+Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB model that runs on any modern CPU. For more languages you can add [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3), a ~380 MB model that also runs on the CPU. Your text never leaves your device.
 
 ## Install
 
@@ -103,10 +104,15 @@ pkill -USR2 -n parrot-tempo
 
 ## Languages and voices
 
-Parrot Tempo currently supports English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese, and Mandarin Chinese, with 54 voices. It starts out with your system language and that language's default voice. In **Settings → Languages** you can save more languages, choose a voice for each, and put them in order. With auto-detect on, each text is read in the saved language it is written in (the first one when that can't be told); the tray menu's **Language** submenu switches to one language for everything.
+Parrot Tempo reads 33 languages with two voice models:
+
+- **Kokoro-82M**, downloaded on first launch, has 54 voices for English (US and UK), Spanish, French, Hindi, Italian, Japanese, Brazilian Portuguese and Mandarin Chinese.
+- **Supertonic 3**, optional, has 10 voices that each speak all of its languages: Arabic, Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Latvian, Lithuanian, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Turkish, Ukrainian and Vietnamese. To add it, open **Settings → Models**, read its license and click **Accept & Download**.
+
+Parrot Tempo starts out with your system language. In **Settings → Languages** you can save more languages, choose a voice for each, and put them in order. When both models read a language, you also choose which one reads it. With auto-detect on, each text is read in the saved language it is written in (the first one when that can't be told); the tray menu's **Language** submenu switches to one language for everything.
 
 <details>
-<summary>All voices</summary>
+<summary>All Kokoro voices</summary>
 
 | Language               | Female voices                                                              | Male voices                                                |
 | ---------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------- |
@@ -130,4 +136,4 @@ Contributions are welcome via [pull requests](https://github.com/karolwieczorek/
 
 Parrot Tempo is a fork of [Parrot](https://github.com/rishiskhare/parrot) by [Rishi Khare](https://github.com/rishiskhare) (© 2026 Rishi Khare). Parrot is itself a fork of [Handy](https://github.com/cjpais/Handy) by [CJ Pais](https://github.com/cjpais) (© 2025 CJ Pais).
 
-Speech synthesis uses [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M). Parrot Tempo, Parrot and Handy are distributed under the [MIT License](LICENSE).
+Speech synthesis uses [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) and, if you download it, [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3) by Supertone. Parrot Tempo, Parrot and Handy are distributed under the [MIT License](LICENSE). The Supertonic 3 model is not: it is under the [BigScience OpenRAIL-M license](src-tauri/licenses/supertonic-3/LICENSE), which limits what it may be used for.
