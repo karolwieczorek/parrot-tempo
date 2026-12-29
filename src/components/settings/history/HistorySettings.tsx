@@ -112,7 +112,8 @@ export const HistorySettings: React.FC = () => {
 
   const deleteAudioEntry = async (id: number) => {
     try {
-      await commands.deleteHistoryEntry(id);
+      const result = await commands.deleteHistoryEntry(id);
+      if (result.status === "error") throw new Error(result.error);
     } catch (error) {
       console.error("Failed to delete audio entry:", error);
       throw error;

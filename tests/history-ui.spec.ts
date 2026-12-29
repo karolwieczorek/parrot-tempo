@@ -84,6 +84,17 @@ test.describe("History page", () => {
     await expect(keepHistory(page)).toBeChecked();
   });
 
+  test("a reading that can't be deleted says so", async ({ page }) => {
+    await mockTauri(page, {
+      get_history_entries: entries,
+      delete_history_entry: { __error: "database is locked" },
+    });
+    await openHistory(page);
+    await page.getByTitle("Delete").first().click();
+    await expect(page.locator("[data-sonner-toast]")).toBeVisible();
+    await expect(page.getByText("Second reading")).toBeVisible();
+  });
+
   test("history that is off says so and turns on without asking", async ({
     page,
   }) => {
