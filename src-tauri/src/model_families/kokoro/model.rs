@@ -123,7 +123,7 @@ impl KokoroModel {
         let ids = phonemize(text, lang, &self.vocab, espeak)?;
 
         if ids.is_empty() {
-            log::warn!("No phoneme tokens produced for text: {text:?}");
+            log::warn!("No phonemes for a text of {} chars", text.chars().count());
             return Ok(vec![]);
         }
 

@@ -220,7 +220,10 @@ impl SupertonicModel {
 
         let ids = self.indexer.encode(text, language);
         if ids.is_empty() {
-            log::warn!("Nothing for Supertonic to say in: {text:?}");
+            log::warn!(
+                "Nothing for Supertonic to say in a text of {} chars",
+                text.chars().count()
+            );
             return Ok(Vec::new());
         }
         // The same sentence in the same voice always sounds the same.
