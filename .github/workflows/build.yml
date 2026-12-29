@@ -307,6 +307,15 @@ jobs:
             fi
             echo "$lang: $out"
           done
+          # Mandarin uses espeak-ng's phoneme names (kokoro/mandarin.rs), so check
+          # the sounds and tones of 中文. They come out wrong if espeak-ng's version
+          # doesn't match the data's.
+          names=$(echo "中文" | "$BIN" -x --sep=_ --stdin -q -v cmn --path src-tauri/resources 2>&1)
+          if [[ "$names" != *"ts._'ong55_"*"w_'u@35_n_"* ]]; then
+            echo "::error::unexpected Mandarin phoneme names from the bundled espeak-ng: $names"
+            exit 1
+          fi
+          echo "cmn phoneme names: $names"
           # German isn't bundled, so it must fail; if it works, espeak-ng read
           # some other data folder instead of the bundled one.
           if speak de >/dev/null; then
