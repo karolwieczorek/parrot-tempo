@@ -7,6 +7,9 @@ interface AudioPlayerProps {
   className?: string;
 }
 
+/** The audio that is playing. Starting another player pauses it. */
+let playing: HTMLAudioElement | null = null;
+
 export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   onLoadRequest,
   className = "",
@@ -52,7 +55,11 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       setCurrentTime(audio.duration || 0);
     };
 
-    const handlePlay = () => setIsPlaying(true);
+    const handlePlay = () => {
+      if (playing !== audio) playing?.pause();
+      playing = audio;
+      setIsPlaying(true);
+    };
     const handlePause = () => setIsPlaying(false);
 
     audio.addEventListener("loadedmetadata", handleLoadedMetadata);
@@ -65,6 +72,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       audio.removeEventListener("ended", handleEnded);
       audio.removeEventListener("play", handlePlay);
       audio.removeEventListener("pause", handlePause);
+      if (playing === audio) playing = null;
     };
   }, []);
 
