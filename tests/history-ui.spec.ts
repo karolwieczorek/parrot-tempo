@@ -154,6 +154,29 @@ test.describe("History page", () => {
     await expect.poll(paused).toEqual([true, false]);
   });
 
+  test("pressing the playhead without moving it doesn't seek", async ({
+    page,
+  }) => {
+    await openRecordings(page);
+    await page
+      .getByRole("button", { name: "Play", exact: true })
+      .first()
+      .click();
+    const audio = page.locator("audio").first();
+    const time = () =>
+      audio.evaluate((element) => (element as HTMLAudioElement).currentTime);
+    await audio.evaluate((element) => {
+      (element as HTMLAudioElement).currentTime = 5;
+    });
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await expect.poll(time).toBeGreaterThanOrEqual(5);
+
+    const slider = page.getByRole("slider").first();
+    await slider.dispatchEvent("mousedown");
+    await slider.dispatchEvent("mouseup");
+    expect(await time()).toBeGreaterThanOrEqual(5);
+  });
+
   test("history that is off says so and turns on without asking", async ({
     page,
   }) => {

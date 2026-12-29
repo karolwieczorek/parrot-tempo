@@ -148,11 +148,9 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     }
   };
 
-  const handleSliderMouseDown = () => {
-    setIsDragging(true);
-  };
-
-  const handleSliderTouchStart = () => {
+  const handleDragStart = () => {
+    // Letting go without moving the playhead leaves it where it is.
+    dragTimeRef.current = currentTime;
     setIsDragging(true);
   };
 
@@ -208,8 +206,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
           step="0.01"
           value={currentTime}
           onChange={handleSeek}
-          onMouseDown={handleSliderMouseDown}
-          onTouchStart={handleSliderTouchStart}
+          onMouseDown={handleDragStart}
+          onTouchStart={handleDragStart}
           className={`flex-1 h-1 rounded-lg appearance-none cursor-pointer focus:outline-none focus:ring-1 focus:ring-logo-primary ${progressPercent >= 99.5 ? "[&::-webkit-slider-thumb]:translate-x-0.5 [&::-moz-range-thumb]:translate-x-0.5" : ""}`}
           style={{
             background: `linear-gradient(to right, var(--color-logo-primary) 0%, var(--color-logo-primary) ${progressPercent}%, rgba(128, 128, 128, 0.2) ${progressPercent}%, rgba(128, 128, 128, 0.2) 100%)`,
