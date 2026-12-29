@@ -1,0 +1,83 @@
+name: Release on tag
+
+# Temporary: pushing a version tag (such as v0.3.0) builds the Windows
+# installers and publishes the release, with nothing to confirm. To go back to
+# the manual Release workflow, delete this file.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  create-release:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release-id: ${{ steps.create-release.outputs.release-id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag matches the app version
+        run: |
+          VERSION=$(jq -r .version src-tauri/tauri.conf.json)
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $VERSION in tauri.conf.json"
+            exit 1
+          fi
+
+      # Publishing a draft by hand also creates its tag, which starts this
+      # workflow for a release that is already out.
+      - name: Check the release isn't published yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME"; then
+            echo "::error::$GITHUB_REF_NAME is already published"
+            exit 1
+          fi
+
+      # Stays a draft until the installers are uploaded.
+      - name: Create Draft Release
+        id: create-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$GITHUB_REF_NAME" \
+            -f name="$GITHUB_REF_NAME" \
+            -F draft=true \
+            -F generate_release_notes=true \
+            --jq .id)
+          echo "release-id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
+
+  build:
+    permissions:
+      contents: write
+    needs: create-release
+    uses: ./.github/workflows/build.yml
+    with:
+      platform: windows-latest
+      target: x86_64-pc-windows-msvc
+      release-id: ${{ needs.create-release.outputs.release-id }}
+
+  publish:
+    permissions:
+      contents: write
+    needs: [create-release, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release-id }}
+        run: |
+          gh api --silent --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false
