@@ -100,6 +100,20 @@ jobs:
         with:
           workspaces: "./src-tauri -> target"
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      # The phonemizer tests skip themselves without espeak-ng.
+      - name: Get espeak-ng
+        run: bun scripts/fetch-espeak-ng.ts
+
+      - name: Put espeak-ng on the PATH
+        shell: bash
+        run: |
+          echo "$GITHUB_WORKSPACE/src-tauri/resources/espeak-ng" >> "$GITHUB_PATH"
+          echo "ESPEAK_DATA_PATH=$GITHUB_WORKSPACE/src-tauri/resources" >> "$GITHUB_ENV"
+
       - name: Run Rust tests
         working-directory: src-tauri
         run: cargo test --locked
