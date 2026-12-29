@@ -145,6 +145,7 @@ export async function mockTauri(
     ({ settings, languages, overrides }) => {
       const calls: { cmd: string; args: unknown }[] = [];
       const callbacks = new Map<number, unknown>();
+      const listeners: { event: string; handler: number }[] = [];
       let nextId = 1;
       const responses: Record<string, unknown> = {
         get_app_settings: settings,
@@ -161,6 +162,12 @@ export async function mockTauri(
 
       const mockWindow = window as unknown as MockWindow;
       mockWindow.__invokeCalls = calls;
+      mockWindow.__emit = (event: string, payload: unknown) => {
+        for (const listener of listeners.filter((l) => l.event === event)) {
+          const callback = callbacks.get(listener.handler);
+          (callback as (e: unknown) => void)({ event, payload, id: 0 });
+        }
+      };
       mockWindow.__TAURI_OS_PLUGIN_INTERNALS__ = {
         platform: "linux",
         os_type: "linux",
@@ -197,7 +204,10 @@ export async function mockTauri(
               throw response.__error;
             return response;
           }
-          if (cmd === "plugin:event|listen") return nextId++;
+          if (cmd === "plugin:event|listen") {
+            listeners.push(args as { event: string; handler: number });
+            return nextId++;
+          }
           const name = cmd.split("|").pop() ?? cmd;
           if (name.startsWith("get_") && listLike.test(name)) return [];
           return null;
@@ -210,6 +220,20 @@ export async function mockTauri(
       languages: languagesView([savedLanguage("system")]),
       overrides,
     },
+  );
+}
+
+/** Sends an event from the backend to the page. */
+export async function emitEvent(page: Page, event: string, payload: unknown) {
+  await page.evaluate(
+    ([event, payload]) =>
+      (
+        (window as unknown as MockWindow).__emit as (
+          event: unknown,
+          payload: unknown,
+        ) => void
+      )(event, payload),
+    [event, payload],
   );
 }
 

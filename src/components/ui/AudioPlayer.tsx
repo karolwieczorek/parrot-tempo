@@ -7,6 +7,9 @@ interface AudioPlayerProps {
   className?: string;
 }
 
+/** The audio that is playing. Starting another player pauses it. */
+let playing: HTMLAudioElement | null = null;
+
 export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   onLoadRequest,
   className = "",
@@ -52,7 +55,11 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       setCurrentTime(audio.duration || 0);
     };
 
-    const handlePlay = () => setIsPlaying(true);
+    const handlePlay = () => {
+      if (playing !== audio) playing?.pause();
+      playing = audio;
+      setIsPlaying(true);
+    };
     const handlePause = () => setIsPlaying(false);
 
     audio.addEventListener("loadedmetadata", handleLoadedMetadata);
@@ -65,6 +72,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       audio.removeEventListener("ended", handleEnded);
       audio.removeEventListener("play", handlePlay);
       audio.removeEventListener("pause", handlePause);
+      if (playing === audio) playing = null;
     };
   }, []);
 
@@ -140,11 +148,9 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     }
   };
 
-  const handleSliderMouseDown = () => {
-    setIsDragging(true);
-  };
-
-  const handleSliderTouchStart = () => {
+  const handleDragStart = () => {
+    // Letting go without moving the playhead leaves it where it is.
+    dragTimeRef.current = currentTime;
     setIsDragging(true);
   };
 
@@ -200,8 +206,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
           step="0.01"
           value={currentTime}
           onChange={handleSeek}
-          onMouseDown={handleSliderMouseDown}
-          onTouchStart={handleSliderTouchStart}
+          onMouseDown={handleDragStart}
+          onTouchStart={handleDragStart}
           className={`flex-1 h-1 rounded-lg appearance-none cursor-pointer focus:outline-none focus:ring-1 focus:ring-logo-primary ${progressPercent >= 99.5 ? "[&::-webkit-slider-thumb]:translate-x-0.5 [&::-moz-range-thumb]:translate-x-0.5" : ""}`}
           style={{
             background: `linear-gradient(to right, var(--color-logo-primary) 0%, var(--color-logo-primary) ${progressPercent}%, rgba(128, 128, 128, 0.2) ${progressPercent}%, rgba(128, 128, 128, 0.2) 100%)`,

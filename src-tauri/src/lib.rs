@@ -313,6 +313,39 @@ fn initialize_core_logic(
     overlay::create_speaking_overlay(app_handle);
 }
 
+/// Turns off the browser's own keys in every window, such as F5 (reload) and
+/// Ctrl+P (print). WebView2 acts on them before the page can. Keys that edit
+/// text, such as Ctrl+C, keep working. Development builds keep them all.
+#[cfg(windows)]
+fn turn_off_browser_keys(app_handle: &AppHandle) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+    use windows::core::Interface;
+
+    if cfg!(debug_assertions) {
+        return;
+    }
+    for (label, window) in app_handle.webview_windows() {
+        let result = window.with_webview(move |webview| {
+            // SAFETY: Tauri runs this on the main thread, which owns the
+            // webview, and the controller stays alive during the call.
+            let result = unsafe {
+                webview
+                    .controller()
+                    .CoreWebView2()
+                    .and_then(|core| core.Settings())
+                    .and_then(|settings| settings.cast::<ICoreWebView2Settings3>())
+                    .and_then(|settings| settings.SetAreBrowserAcceleratorKeysEnabled(false))
+            };
+            if let Err(e) = result {
+                log::warn!("Couldn't turn off the browser's keys in {label}: {e}");
+            }
+        });
+        if let Err(e) = result {
+            log::warn!("Couldn't reach a window to turn off the browser's keys: {e}");
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
@@ -448,6 +481,8 @@ pub fn run() {
 
             let espeak_paths = resolve_bundled_espeak_ng(&app_handle);
             initialize_core_logic(&app_handle, espeak_paths);
+            #[cfg(windows)]
+            turn_off_browser_keys(&app_handle);
 
             // Show main window only if not starting hidden
             if !settings.start_hidden {

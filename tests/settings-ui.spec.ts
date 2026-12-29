@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { mockTauri, invokeCalls } from "./tauri-mock";
+import { mockTauri, invokeCalls, emitEvent } from "./tauri-mock";
 
 const sections = [
   "General",
@@ -73,6 +73,30 @@ test.describe("Settings UI (mocked Tauri backend)", () => {
     await expect(page.getByText("Kokoro-82M Settings")).toHaveCount(0);
     await expect(page.getByText("Voice", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Language", { exact: true })).toHaveCount(0);
+  });
+
+  test("a speed chosen in the tray menu or the player shows on General", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "1.0x" })).toBeVisible();
+    await emitEvent(page, "tts-speed-changed", 1.5);
+    await expect(page.getByRole("button", { name: "1.5x" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "1.0x" })).toHaveCount(0);
+  });
+
+  test("every page opens at its top", async ({ page }) => {
+    // Too short for General, so it scrolls.
+    await page.setViewportSize({ width: 680, height: 300 });
+    await page.goto("/");
+    const content = page.getByTestId("page-content");
+    await expect(page.getByText("Speech Speed")).toBeVisible();
+    await content.evaluate((element) => element.scrollTo(0, 150));
+    expect(await content.evaluate((element) => element.scrollTop)).toBe(150);
+
+    await page.getByText("Shortcuts", { exact: true }).first().click();
+    await expect(page.getByTestId("shortcut-keys").first()).toBeAttached();
+    expect(await content.evaluate((element) => element.scrollTop)).toBe(0);
   });
 
   test("Shortcuts holds the shortcut controls", async ({ page }) => {

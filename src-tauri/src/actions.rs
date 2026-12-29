@@ -2,6 +2,8 @@ use crate::managers::tts::TTSManager;
 use crate::overlay::show_processing_overlay;
 use log::{debug, warn};
 use std::sync::Arc;
+#[cfg(any(target_os = "macos", windows))]
+use tauri::image::Image;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
@@ -59,13 +61,49 @@ fn send_copy(app: &AppHandle) -> Option<()> {
     send_copy_ctrl_c(&mut enigo).ok()
 }
 
+/// What was on the clipboard before the selection was copied.
+#[cfg(any(target_os = "macos", windows))]
+enum SavedClipboard {
+    Text(String),
+    Image(Image<'static>),
+    /// Nothing, or something that can't be put back, such as files.
+    Other,
+}
+
+#[cfg(any(target_os = "macos", windows))]
+impl SavedClipboard {
+    /// Reads the image only when there is no text: that decodes all of it,
+    /// which would slow every read down.
+    fn new(text: Option<String>, read_image: impl FnOnce() -> Option<Image<'static>>) -> Self {
+        match text.filter(|text| !text.is_empty()) {
+            Some(text) => Self::Text(text),
+            None => read_image().map_or(Self::Other, Self::Image),
+        }
+    }
+
+    fn restore(self, app: &AppHandle) {
+        let clipboard = app.clipboard();
+        let restored = match self {
+            Self::Text(text) => clipboard.write_text(text),
+            Self::Image(image) => clipboard.write_image(&image),
+            // Don't leave the selection behind.
+            Self::Other => clipboard.clear(),
+        };
+        if let Err(e) = restored {
+            warn!("Couldn't put the clipboard back: {e}");
+        }
+    }
+}
+
 /// Copies the selection and reads it from the clipboard. Apps clear the
 /// clipboard before writing, so this waits for text, not just a changed count.
-/// If the copy changed the clipboard, the previous text is put back.
+/// If the copy changed the clipboard, the previous text or image is put back.
 #[cfg(any(target_os = "macos", windows))]
 fn copy_selection(app: &AppHandle) -> Option<String> {
     let clipboard = app.clipboard();
-    let previous = clipboard.read_text().ok();
+    let previous = SavedClipboard::new(clipboard.read_text().ok(), || {
+        clipboard.read_image().ok().map(Image::to_owned)
+    });
     let before = clipboard_change_count();
 
     send_copy(app)?;
@@ -79,9 +117,7 @@ fn copy_selection(app: &AppHandle) -> Option<String> {
     });
 
     if clipboard_change_count() != before {
-        if let Some(previous) = previous {
-            let _ = clipboard.write_text(previous);
-        }
+        previous.restore(app);
     }
     copied
 }
@@ -313,6 +349,29 @@ mod tests {
         use std::time::Duration;
 
         assert_eq!(poll_until(Duration::from_millis(30), || None::<()>), None);
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    fn saves_the_clipboards_text_or_else_its_image() {
+        use super::{Image, SavedClipboard};
+
+        let image = || Some(Image::new_owned(vec![1, 2, 3, 4], 1, 1));
+
+        let text = SavedClipboard::new(Some("copied".into()), || {
+            panic!("the image must not be read when there is text")
+        });
+        assert!(matches!(text, SavedClipboard::Text(text) if text == "copied"));
+
+        for no_text in [None, Some(String::new())] {
+            let saved = SavedClipboard::new(no_text, image);
+            assert!(matches!(saved, SavedClipboard::Image(image) if image.rgba() == [1, 2, 3, 4]));
+        }
+
+        assert!(matches!(
+            SavedClipboard::new(None, || None),
+            SavedClipboard::Other
+        ));
     }
 
     #[test]

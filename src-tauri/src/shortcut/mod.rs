@@ -12,7 +12,7 @@ use log::warn;
 use serde::Serialize;
 use specta::Type;
 use std::collections::HashMap;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::Shortcut;
 
@@ -391,6 +391,8 @@ pub fn change_tts_speed_setting(app: AppHandle, speed: f32) -> Result<(), String
     settings.tts_speed = speed.clamp(0.5, 2.0);
     let speed = settings.tts_speed;
     settings::write_settings(&app, settings);
+    // The settings window shows a speed chosen in the tray menu or the player.
+    let _ = app.emit("tts-speed-changed", speed);
     // Speech that is playing is generated again at the new speed.
     if let Some(tts) = app.try_state::<std::sync::Arc<crate::managers::tts::TTSManager>>() {
         tts.set_speed(speed);

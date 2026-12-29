@@ -165,7 +165,12 @@ function App() {
         />
         {/* Scrollable content area */}
         <div className="flex-1 flex flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto">
+          {/* A new key per page, so each one opens at its top. */}
+          <div
+            key={currentSection}
+            data-testid="page-content"
+            className="flex-1 overflow-y-auto"
+          >
             <div className="flex flex-col items-center p-4 gap-4">
               {renderSettingsContent(currentSection)}
             </div>
