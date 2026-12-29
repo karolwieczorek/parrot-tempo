@@ -23,7 +23,7 @@ https://github.com/user-attachments/assets/50e6eefc-9d9e-4d30-981e-a371d2809f33
 
 Parrot Tempo is in early development. So far it adds:
 
-- **A tray icon that follows your selection** (Windows). Select text in any app and the tray icon turns into a play button: left-click it to read the text. While reading it's a pause button, so a click pauses or resumes. Right-click opens the menu.
+- **A tray icon that follows your selection.** Select text in any app and the tray icon turns into a play button: left-click it to read the text. While reading it's a pause button, so a click pauses or resumes. Right-click opens the menu.
 - **A player in the speaking pill.** Hover the pill to open it: seek bar, previous and next sentence, play/pause, and speed from 0.75x to 2x (click or scroll the speed chip).
 - **A new tray menu** with Read selection, Read clipboard, Read last text again, Pause, Stop, and Speed and Voice submenus.
 - **New settings** with General, Shortcuts, Languages, Models, History and About pages. Each shortcut has its own keys, reset and on/off switch, and the row tells you when another app already uses its keys.
@@ -40,10 +40,10 @@ Planned:
 ## How it works
 
 1. Select text in any app.
-2. Press `Option+Space` on macOS or `Ctrl+Space` on Windows and Linux.
+2. Press `Ctrl+Space`.
 3. Parrot Tempo reads it aloud. Press the shortcut again to stop.
 
-You can change the shortcut or switch it off in **Settings → Shortcuts**. The same page has shortcuts for play/pause (`Option+P` on macOS, `Alt+P` on Windows, off until you switch it on), Stop, Read clipboard and Read last text again.
+You can change the shortcut or switch it off in **Settings → Shortcuts**. The same page has shortcuts for play/pause (`Alt+P`, off until you switch it on), Stop, Read clipboard and Read last text again.
 
 Speech is generated on your computer by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a ~200 MB model that runs on any modern CPU. For more languages you can add [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3), a ~380 MB model that also runs on the CPU. Your text never leaves your device.
 
@@ -53,7 +53,7 @@ Parrot Tempo is in early development. There are no published installers yet. Che
 
 ### Build from source
 
-Install [Rust](https://rustup.rs/), [Bun](https://bun.sh/) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform. On Linux, see the [additional dependencies](CONTRIBUTING.md#prerequisites).
+Install [Rust](https://rustup.rs/), [Bun](https://bun.sh/) and the Tauri prerequisites for Windows (see [Windows notes](#windows-notes)).
 
 ```sh
 git clone https://github.com/karolwieczorek/parrot-tempo.git
@@ -64,45 +64,11 @@ bun run tauri dev
 
 On first launch, the app downloads the speech model once. After that, it works offline.
 
-## Platform notes
-
-### Windows
+## Windows notes
 
 Parrot Tempo is developed and tested on Windows 11. To build from source you need the [Windows Tauri prerequisites](https://tauri.app/start/prerequisites/#windows): Visual Studio Build Tools with the "Desktop development with C++" workload, and WebView2, which Windows 11 already includes.
 
 Versions up to 0.1.4 kept their data in Parrot's folder, `%APPDATA%\com.rishiskhare.parrot`. The first start of 0.2.0 or later moves your settings, history and voice model from there to `%APPDATA%\com.hypnagogia.parrottempo`, so nothing is downloaded again.
-
-### macOS and Linux
-
-The app still builds for macOS and Linux, as inherited from Parrot, but these platforms are not tested in this fork, and the planned features above are Windows-only for now.
-
-macOS requires macOS 13.4 or later on Apple Silicon. The app asks for Accessibility permission, which it needs to copy the text you select.
-
-Linux requires glibc 2.38 or later (for example, Ubuntu 24.04 or Fedora 39 and later).
-
-On Wayland, bind a key in your desktop environment to run the command below. It starts or stops speaking.
-
-```sh
-pkill -USR2 -n parrot-tempo
-```
-
-<details>
-<summary>GNOME, KDE, Sway, and Hyprland examples</summary>
-
-- **GNOME:** Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts, add a shortcut with the command `pkill -USR2 -n parrot-tempo`
-- **KDE Plasma:** System Settings → Shortcuts → Custom Shortcuts, create a **Command/URL** shortcut with `pkill -USR2 -n parrot-tempo`
-- **Sway / i3:** `bindsym $mod+o exec pkill -USR2 -n parrot-tempo`
-- **Hyprland:** `bind = $mainMod, O, exec, pkill -USR2 -n parrot-tempo`
-
-</details>
-
-<details>
-<summary>Troubleshooting</summary>
-
-- The speaking overlay is off by default on Linux (Settings → General → Show Overlay) because some compositors treat it as the active window and steal focus.
-- If you see `error while loading shared libraries: libgtk-layer-shell.so.0`, install `libgtk-layer-shell0` (Ubuntu/Debian) or `gtk-layer-shell` (Fedora, Arch).
-
-</details>
 
 ## Languages and voices
 
